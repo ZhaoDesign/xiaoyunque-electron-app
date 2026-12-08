@@ -1,0 +1,1 @@
+"use strict";(globalThis.rspackChunkplatform_xyq||=[]).push([[105274],{901963(a,r,e){e.r(r);var s=e(263159),t=e(541779);e(411855);var u=e(227572);function h(){let a=(0,t.zy)();return(0,s.jsx)(u.H,{search:a.search})}h.displayName="CanvasShareRoutePage",e.d(r,{default:()=>h})}}]);

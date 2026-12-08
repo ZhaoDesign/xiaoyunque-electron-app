@@ -1,0 +1,1 @@
+"use strict";(globalThis.rspackChunkplatform_xyq||=[]).push([[677500],{305591(a,l,t){var r=t(411855),s=t(192529),e=t(703384);function o(){return(0,r.useEffect)(()=>{let a=(0,s.i)();a&&(0,e.W)({baseUrl:a.baseUrl})},[]),null}t.d(l,{CanvasCollaborationRealtimeBootstrap:()=>o})}}]);

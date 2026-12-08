@@ -1,0 +1,21 @@
+# Local dependencies and build output
+node_modules/
+dist/
+out/
+
+# Machine-specific runtime files
+.DS_Store
+.pixverse-server-port
+results/
+*.log
+
+# Credentials and local environment
+.env
+.env.*
+!.env.example
+
+# Account-specific validation notes
+稳定清单.md
+
+# Signed sample-generation responses are local-only
+assets/media-generation-*.json

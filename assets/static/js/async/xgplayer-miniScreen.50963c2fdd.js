@@ -1,0 +1,1 @@
+"use strict";(globalThis.rspackChunkplatform_xyq||=[]).push([[178090],{186369(c,i,n){function t(c,i,n){try{return' <div class="xg-tips '.concat(n?"hide":" ",'" lang-key="').concat(c.i18nKeys[i],'">\n    ').concat(c.i18n[i],"\n    </div>")}catch(c){return'<div class="xg-tips hide"></div>'}}n.d(i,{r:()=>t})}}]);

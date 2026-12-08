@@ -1,0 +1,263 @@
+/* 通用滑块 */
+#vc_captcha_box .vc-captcha-verify {
+  background-color: #222 !important;
+}
+
+#vc_captcha_box .captcha-bar .tit {
+  color: rgba(255, 255, 255, 0.8) !important;
+  font-size: 12px !important;
+}
+
+#vc_captcha_box .verify-image {
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+#vc_captcha_box .captcha-slider-box {
+  background: #474747 !important;
+  border-radius: 6px;
+}
+
+#vc_captcha_box .captcha-slider-btn {
+  background-color: #0078D7 !important;
+}
+
+#vc_captcha_box .captcha-slider-icon path {
+  fill: #FFFFFF !important;
+}
+
+#vc_captcha_box .captcha-slider-tips {
+  color: rgba(255, 255, 255, 0.75) !important;
+}
+
+#vc_captcha_box .captcha-slider-dragged-area.dragging {
+  background-color: rgba(0, 120, 215, 0.3) !important;
+}
+
+#vc_captcha_box .captcha-slider-dragged-area.drag-error {
+  background-color: rgba(0, 120, 215, 0) !important;
+}
+
+#vc_captcha_box .vc-captcha-refresh--icon svg {
+  fill: rgba(255, 255, 255, 0.8) !important;
+}
+
+#vc_captcha_box .vc-captcha-refresh--text {
+  font-size: 12px !important;
+  color: rgba(255, 255, 255, 0.8) !important;
+}
+
+#vc_captcha_box .vc-captcha-feedback--icon svg path {
+  fill: rgba(255, 255, 255, 0.8) !important;
+}
+
+#vc_captcha_box .vc-captcha-feedback--text {
+  font-size: 12px !important;
+  color: rgba(255, 255, 255, 0.8) !important;
+}
+
+#vc_captcha_box .vc-captcha-verify-pc-button {
+  background: rgba(229, 50, 86, 1) !important;
+}
+
+#vc_captcha_box .vc-captcha-verify-pc-button.disable {
+  background: rgba(229, 50, 86, 1) !important;
+  opacity: 0.4;
+}
+
+/* 语义推理 */
+#vc_captcha_box .captcha-bar.captcha-prompt-bar .desc {
+  display: none !important;
+}
+
+#vc_captcha_box .captcha-bar.captcha-prompt-bar .tit {
+  font-size: 12px !important;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+#vc_captcha_box .drag-area {
+  border-color: rgba(255, 255, 255, 0.2) !important;
+}
+
+#vc_captcha_box .drag-area .tit {
+  color: #fff !important;
+}
+
+#vc_captcha_box .img-container .canvas-container.selected canvas,
+#vc_captcha_box .img-container .canvas-container.active canvas,
+#vc_captcha_box .feedback .content .img-desc .body .canvas-container.selected canvas,
+#vc_captcha_box .feedback .content .img-desc .body .canvas-container.active canvas {
+  border-color: rgba(229, 50, 86, 1) !important;
+}
+
+#vc_captcha_box .drag-area.active {
+  background: rgba(255, 255, 255, 0.2) !important;
+}
+
+#vc_captcha_box .drag-area .photo-badge .badge {
+  background: rgba(31, 182, 46, 1) !important;
+  border: none !important;
+}
+
+#vc_captcha_box .drag-area .photo-badge svg {
+  display: none;
+}
+
+#vc_captcha_box .drag-area .photo-badge::before {
+  content: ' ';
+  background-image: url(photo.svg);
+  width: 24px;
+  height: 24px;
+  margin-bottom: 2px;
+}
+
+#vc_captcha_box .img-container .canvas-container .close-container.checked svg path:first-child,
+#vc_captcha_box .feedback .content .img-desc .body .canvas-container .close-container svg path:first-child {
+  fill: rgba(0, 0, 0, 0.8) !important;
+}
+
+#vc_captcha_box .img-container .canvas-container.selected canvas,
+#vc_captcha_box .feedback .content .img-desc .body .canvas-container.selected canvas {
+  padding: 0 !important;
+}
+
+#vc_captcha_box .img-container .canvas-container .close-container.checked svg,
+#vc_captcha_box .feedback .content .img-desc .body .canvas-container .close-container svg {
+  right: 0.02em !important;
+  top: 0.02em !important;
+}
+
+/* 点选 */
+
+/* 无障碍验证 */
+#vc_captcha_box .vc-captcha-voice-content-web .vc-captcha-voice-input {
+  background: rgba(255, 255, 255, 0.16) !important;
+  border: none !important;
+  outline: none !important;
+  color: rgba(255, 255, 255, 0.8) !important;
+  caret-color: unset !important;
+}
+
+#vc_captcha_box .vc-captcha-voice-img-mask-web {
+  background: #222 !important;
+}
+
+#vc_captcha_box .vc-captcha-voice-img-mask-web .vc-captcha-voice-img-mask-content-text div {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+#vc_captcha_box .vc-captcha-voice-content-web .vc-captcha-voice-footer .vc-captcha-voice-footer-btn1,
+#vc_captcha_box .vc-captcha-voice-img-mask-web .vc-captcha-voice-img-mask-footer-btn.btn1 {
+  background: rgba(229, 50, 86, 1) !important;
+}
+
+#vc_captcha_box .vc-captcha-voice-content-web .vc-captcha-voice-footer .vc-captcha-voice-footer-btn2,
+#vc_captcha_box .vc-captcha-voice-img-mask-web .vc-captcha-voice-img-mask-footer-btn.btn2 {
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: rgba(255, 255, 255, 0.8) !important;
+  border: none !important;
+}
+
+/* 反馈 */
+#vc_captcha_box .feedback {
+  width: 380px !important;
+  background: #222 !important;
+  border-radius: 0 !important;
+}
+
+#vc_captcha_box .feedback .header .title,
+#vc_captcha_box .feedback .content .question-type .title {
+  color: rgba(255, 255, 255, 0.8) !important;
+}
+
+#vc_captcha_box .feedback .header .close {
+  display: none !important;
+}
+
+#vc_captcha_box .feedback .content .question-type .title div,
+#vc_captcha_box .feedback .content .question-desc .title div,
+#vc_captcha_box .feedback .content .img-desc .title div,
+#vc_captcha_box .feedback .content .detail-desc .title div {
+  color: rgba(255, 255, 255, 0.8) !important;
+}
+
+#vc_captcha_box .feedback .content .question-type .body .answer .text,
+#vc_captcha_box .feedback .content .question-desc .body .answer .text {
+  color: rgba(255, 255, 255, 0.8) !important;
+}
+
+#vc_captcha_box .feedback .content .question-type .title svg path:first-child,
+#vc_captcha_box .feedback .content .detail-desc .title svg path:first-child,
+#vc_captcha_box .feedback .content .question-desc .title svg path:first-child,
+#vc_captcha_box .feedback .content .img-desc .title svg path:first-child {
+  fill: none !important;
+}
+
+#vc_captcha_box .feedback .content .question-type .body .answer .select-active,
+#vc_captcha_box .feedback .content .question-desc .body .answer .select-active {
+  border-color: rgba(229, 50, 86, 1) !important;
+}
+
+#vc_captcha_box .feedback .content .question-type .body .answer .select,
+#vc_captcha_box .feedback .content .question-desc .body .answer .select {
+  border-color: rgba(255, 255, 255, 0.8) !important;
+}
+
+#vc_captcha_box .feedback .content .detail-desc .body textarea {
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: rgba(255, 255, 255, 0.8) !important;
+  caret-color: unset !important;
+}
+
+#vc_captcha_box .feedback .content .action .btn-cancel {
+  background: rgba(255, 255, 255, 0.16) !important;
+  border: none !important;
+}
+
+#vc_captcha_box .feedback .content .action .btn-submit {
+  background: rgba(229, 50, 86, 1) !important;
+  opacity: 0.4 !important;
+  border: none !important;
+}
+
+#vc_captcha_box .feedback .content .action .btn-submit.active {
+  background: rgba(229, 50, 86, 1) !important;
+  opacity: 1 !important;
+}
+
+#vc_captcha_box .feedback .content .action .btn-cancel span {
+  color: rgba(255, 255, 255, 0.8) !important;
+}
+
+#vc_captcha_box .defend-container {
+  background: #222;
+  width: 380px;
+}
+
+#vc_captcha_box .defend-title {
+  -webkit-app-region: drag;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 9px 16px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #fff;
+}
+
+#vc_captcha_box .defend-content {
+  padding-top: 20px;
+}
+
+#vc_captcha_box .defend-content .verify-title {
+  font-size: 12px;
+  padding: 0px 15px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+/* 防止伴侣样式覆盖 */
+#vc_captcha_box .captcha-bar.captcha-prompt-bar {
+  padding: 0.16em 0.55em 0.16em 0.15em !important;
+}
+
+#vc_captcha_box .captcha-bar {
+  padding: 0.28em 0.2em 0.16em !important;
+}

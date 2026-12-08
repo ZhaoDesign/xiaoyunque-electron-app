@@ -1,0 +1,1 @@
+"use strict";(globalThis.rspackChunkplatform_xyq||=[]).push([[433877],{834816(r,e,s){s.r(e);var a=s(263159),n=s(169428),t=s(541779);s.d(e,{},{default:()=>(0,a.jsxs)(a.Fragment,{children:[(0,a.jsx)(n.m,{children:(0,a.jsx)("meta",{name:"referrer",content:"no-referrer"})}),(0,a.jsx)(t.sv,{})]})})}}]);

@@ -1,0 +1,1 @@
+"use strict";(globalThis.rspackChunkplatform_xyq||=[]).push([[773912],{84955(l,e,r){r.r(e);var t=r(541779),s=r(411855);r.d(e,{},{default:()=>{let l=(0,t.Zp)();return(0,s.useEffect)(()=>{l("/novel/list",{replace:!0})},[l]),null}})}}]);

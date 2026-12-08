@@ -1,0 +1,1 @@
+"use strict";(globalThis.rspackChunkplatform_xyq||=[]).push([[659072],{178065(a,r,s){s.r(r);var e=s(263159),l=s(541779);s.d(r,{},{default:()=>(0,e.jsx)(l.C5,{to:"/home",replace:!0})})}}]);
