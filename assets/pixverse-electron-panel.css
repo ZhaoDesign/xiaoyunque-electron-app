@@ -721,8 +721,6 @@ button.xyq-canvas-generation-create-button .xyq-canvas-generation-create-button-
   color: #fff; background: #1c1c1c; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
 }
 .xyq-pv-settings-entry:hover { background: #ffffff0a; }
-.xyq-pv-user-menu-entry { display: flex; width: calc(100% - 12px); min-height: 38px; align-items: center; margin: 4px 6px; padding: 8px 10px; border: 0; border-radius: 10px; background: transparent; color: #ffffffb3; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-.xyq-pv-user-menu-entry:hover { background: #ffffff0a; color: #fff; }
 #xyq-pv-settings-root {
   position: fixed; z-index: 2147483001; inset: 0; display: none; place-items: center;
   color: #fff; font-family: inherit; font-size: 13px; line-height: 1.45;
@@ -768,33 +766,46 @@ button.xyq-canvas-generation-create-button .xyq-canvas-generation-create-button-
 .xyq-pv-settings-account-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .xyq-pv-settings-account-actions button { color: #fff; }
 .xyq-pv-settings-hint.is-error { color: #ff9999; overflow-wrap: anywhere; }
-.xyq-pv-native-settings {
-  margin: 18px 16px 20px;
-  padding: 16px;
-  border: 1px solid var(--border-level-2, #ffffff14);
-  border-radius: 16px;
-  background: var(--background-bg-secondary, #ffffff05);
+[data-xyq-pixverse-settings-panel] {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: min(68vh, 860px);
+  overflow: auto;
+  padding: 18px 48px 32px;
   color: var(--text-primary, #fff);
   font: inherit;
 }
-.xyq-pv-native-settings-header { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px; }
-.xyq-pv-native-settings-header strong { color: var(--text-primary, #fff); font-size: 14px; font-weight: 600; }
-.xyq-pv-native-settings-header span { color: var(--text-tertiary, #ffffff80); font-size: 11px; }
-.xyq-pv-native-settings-tabs { display: flex; gap: 6px; margin: 0 0 12px; padding: 0 0 10px; border-bottom: 1px solid var(--border-level-2, #ffffff14); }
-.xyq-pv-native-settings-tabs button {
-  min-height: 30px; padding: 0 10px; border: 1px solid transparent; border-radius: 999px;
-  color: var(--text-secondary, #ffffffa6); background: transparent; font: inherit; font-size: 12px; cursor: pointer;
+[data-xyq-pixverse-settings-panel][hidden] { display: none !important; }
+.xyq-pv-native-settings-body { max-height: none; overflow: visible; padding: 0; }
+.xyq-pv-native-settings-section { margin: 0 0 24px; }
+.xyq-pv-native-settings-section + .xyq-pv-native-settings-section {
+  padding-top: 22px;
+  border-top: 1px solid var(--border-level-2, #ffffff14);
 }
-.xyq-pv-native-settings-tabs button:hover { background: var(--fill-transparent-primary-hover, #ffffff0a); color: var(--text-primary, #fff); }
-.xyq-pv-native-settings-tabs button.is-active { border-color: var(--border-level-2, #ffffff14); background: var(--fill-transparent-secondary-regular, #ffffff0a); color: var(--text-primary, #fff); }
-.xyq-pv-native-settings-body { max-height: min(52vh, 540px); overflow: auto; padding-right: 3px; }
-.xyq-pv-native-settings-body .xyq-pv-settings-group { margin-bottom: 18px; }
-.xyq-pv-native-settings-body .xyq-pv-settings-account-card { border-color: var(--border-level-2, #ffffff14); background: var(--fill-transparent-secondary-regular, #ffffff05); }
+.xyq-pv-native-settings-body .xyq-pv-settings-group { margin-bottom: 26px; }
+.xyq-pv-native-settings-body .xyq-pv-settings-group-title { margin-bottom: 12px; }
+.xyq-pv-native-settings-body .xyq-pv-settings-group-title strong { font-size: 15px; }
+.xyq-pv-native-settings-body .xyq-pv-settings-account-card {
+  padding: 20px;
+  border-color: var(--border-level-2, #ffffff14);
+  border-radius: 20px;
+  background: var(--fill-transparent-secondary-regular, #ffffff05);
+}
 .xyq-pv-native-settings-body .xyq-pv-settings-account-actions button {
-  border-color: var(--border-level-2, #ffffff14); border-radius: var(--radius-full, 999px);
-  color: var(--text-primary, #fff); background: var(--fill-transparent-tertiary-active, #ffffff0a);
+  min-height: 38px;
+  padding: 0 16px;
+  border-color: var(--border-level-2, #ffffff14);
+  border-radius: var(--radius-full, 999px);
+  color: var(--text-primary, #fff);
+  background: var(--fill-transparent-tertiary-active, #ffffff0a);
 }
 .xyq-pv-native-settings-body .xyq-pv-settings-account-actions button:hover { background: var(--fill-transparent-primary-hover, #ffffff14); }
+.xyq-pv-native-settings-body .xyq-pv-settings-vendor-header { min-height: 46px; padding-inline: 14px; }
+.xyq-pv-native-settings-body .xyq-pv-settings-model-row { min-height: 48px; padding-inline: 14px; }
+.xyq-pv-native-settings-body .xyq-pv-settings-model-row:hover { border-radius: 12px; }
+@media (max-width: 900px) {
+  [data-xyq-pixverse-settings-panel] { padding-inline: 24px; }
+}
 .xyq-pv-credit-history-popover { width: min(360px, calc(100vw - 20px)); }
 .xyq-pv-credit-balance { padding: 3px 8px 10px; color: #fff; font-size: 13px; font-weight: 600; }
 .xyq-pv-credit-list { display: flex; flex-direction: column; max-height: min(420px, calc(100vh - 130px)); overflow: auto; }

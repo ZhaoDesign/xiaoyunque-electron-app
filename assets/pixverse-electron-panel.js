@@ -1715,7 +1715,6 @@
 
   function applyBalanceDisplay() {
     if (state.balanceDisplay) updateBalanceText(state.balanceDisplay.value, state.balanceDisplay.label);
-    installPixverseUserMenu();
   }
 
   async function refreshBalance() {
@@ -2002,7 +2001,7 @@
   }
 
   function nativeSettingsToggle(checked, disabled, label, onChange) {
-    const reference = findNativeAgentSettingsDialog()?.querySelector('[role="switch"]');
+    const reference = findNativeSettingsDialog()?.querySelector('[role="switch"]');
     const toggle = reference?.cloneNode(true) || document.createElement('button');
     toggle.removeAttribute('id');
     toggle.type = 'button';
@@ -2267,7 +2266,7 @@
   }
 
   function renderSettingsContent() {
-    if (state.nativeSettingsRoot?.isConnected) {
+    if (state.nativeSettingsRoot?.isConnected && !state.nativeSettingsRoot.hidden) {
       renderNativePixverseSettings(state.nativeSettingsRoot);
       return;
     }
@@ -2283,115 +2282,225 @@
     renderModelSettings(body);
   }
 
-  function findNativeAgentSettingsDialog() {
+  function findNativeSettingsDialog() {
     const selectors = '[role="dialog"],[aria-modal="true"],[data-slot="dialog-content"]';
     const hasSettings = element => {
       const text = String(element.innerText || element.textContent || '').replace(/\s+/g, ' ');
-      return text.includes('Agent 设置') && text.includes('自动生成倒计时') && text.includes('定时任务');
+      return text.includes('登录设备管理') && text.includes('账号管理') && text.includes('通用');
     };
-    const dialog = [...document.querySelectorAll(selectors)].find(hasSettings);
+    const dialogs = [...document.querySelectorAll(selectors)].filter(hasSettings);
+    const dialog = dialogs.sort((left, right) => String(left.innerText || left.textContent || '').length - String(right.innerText || right.textContent || '').length)[0];
     if (dialog) return dialog;
-    const title = [...document.querySelectorAll('h1,h2,h3,[role="heading"],div,span')]
-      .find(element => element.children.length === 0 && String(element.textContent || '').trim() === 'Agent 设置');
-    for (let parent = title?.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-      if (hasSettings(parent)) return parent;
+    const settingsTitles = [...document.querySelectorAll('h1,h2,h3,[role="heading"],div,span')]
+      .filter(element => String(element.innerText || element.textContent || '').replace(/\s+/g, ' ').trim() === '设置');
+    for (const title of settingsTitles) {
+      for (let parent = title.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+        if (hasSettings(parent) && nativeSettingsTabList(parent)) return parent;
+      }
     }
-    return null;
+    const candidates = [...document.querySelectorAll('section,div')].filter(element =>
+      hasSettings(element) && nativeSettingsTabList(element));
+    return candidates.sort((left, right) => String(left.innerText || left.textContent || '').length - String(right.innerText || right.textContent || '').length)[0] || null;
   }
 
-  function nativeSettingsContentHost(dialog) {
-    const candidates = [...dialog.querySelectorAll('*')].filter(element => {
+  function nativeSettingsTabList(dialog) {
+    const matches = element => {
       const text = String(element.innerText || element.textContent || '').replace(/\s+/g, ' ');
-      return element.children.length > 1 && text.includes('自动生成倒计时') && text.includes('定时任务');
-    }).sort((left, right) => String(left.innerText || left.textContent || '').length - String(right.innerText || right.textContent || '').length);
-    return candidates[0] || dialog;
+      return text.includes('通用') && text.includes('账号管理') && text.includes('登录设备管理');
+    };
+    if (matches(dialog) && dialog.matches('[role="tablist"],[data-slot="tabs-list"]')) return dialog;
+    const tabLists = [...dialog.querySelectorAll('[role="tablist"],[data-slot="tabs-list"]')].filter(matches);
+    if (tabLists.length) return tabLists.sort((left, right) => left.querySelectorAll('[role="tab"],button').length - right.querySelectorAll('[role="tab"],button').length)[0];
+    const candidates = [...dialog.querySelectorAll('*')].filter(element => element.children.length >= 3 && matches(element));
+    return candidates.sort((left, right) => left.querySelectorAll('button,[role="tab"]').length - right.querySelectorAll('button,[role="tab"]').length)[0] || null;
+  }
+
+  function nativeSettingsTabs(tabList) {
+    return [...tabList.querySelectorAll('[role="tab"],button,[role="button"]')].filter(element =>
+      !element.closest('[data-xyq-pixverse-settings-tab]'));
+  }
+
+  function nativeSettingsPanels(dialog) {
+    const rolePanels = [...dialog.querySelectorAll('[role="tabpanel"]')];
+    const panels = rolePanels.length ? rolePanels : [...dialog.querySelectorAll('[data-slot="tabs-content"]')];
+    return panels.filter(panel => !panel.matches('[data-xyq-pixverse-settings-panel]'));
+  }
+
+  function setNativeTabValue(tab, name, value) {
+    if (value == null) tab.removeAttribute(name);
+    else tab.setAttribute(name, value);
+  }
+
+  function snapshotNativeSettingsTabs(root, tabs) {
+    if (root.dataset.xyqTabSnapshot === 'true') return;
+    for (const tab of tabs) {
+      tab.dataset.xyqOriginalAriaSelected = tab.getAttribute('aria-selected') ?? '__missing__';
+      tab.dataset.xyqOriginalDataState = tab.getAttribute('data-state') ?? '__missing__';
+      tab.dataset.xyqOriginalTabindex = tab.getAttribute('tabindex') ?? '__missing__';
+      tab.dataset.xyqOriginalAriaCurrent = tab.getAttribute('aria-current') ?? '__missing__';
+    }
+    root.dataset.xyqTabSnapshot = 'true';
+  }
+
+  function restoreNativeSettingsTabs(root, tabs) {
+    if (root.dataset.xyqTabSnapshot !== 'true') return;
+    for (const tab of tabs) {
+      for (const [attribute, key] of [
+        ['aria-selected', 'xyqOriginalAriaSelected'],
+        ['data-state', 'xyqOriginalDataState'],
+        ['tabindex', 'xyqOriginalTabindex'],
+        ['aria-current', 'xyqOriginalAriaCurrent'],
+      ]) {
+        const value = tab.dataset[key];
+        setNativeTabValue(tab, attribute, value === '__missing__' ? null : value);
+        delete tab.dataset[key];
+      }
+    }
+    delete root.dataset.xyqTabSnapshot;
+  }
+
+  function setNativeSettingsPanelsVisible(root, dialog, visible) {
+    for (const panel of nativeSettingsPanels(dialog)) {
+      if (visible) {
+        if (panel.dataset.xyqOriginalHidden != null) {
+          panel.hidden = panel.dataset.xyqOriginalHidden === 'true';
+          delete panel.dataset.xyqOriginalHidden;
+        }
+        if (panel.dataset.xyqOriginalDisplay != null) {
+          panel.style.display = panel.dataset.xyqOriginalDisplay;
+          delete panel.dataset.xyqOriginalDisplay;
+        }
+      } else if (panel.dataset.xyqOriginalHidden == null) {
+        panel.dataset.xyqOriginalHidden = String(panel.hidden);
+        panel.dataset.xyqOriginalDisplay = panel.style.display;
+        panel.hidden = true;
+        panel.style.setProperty('display', 'none', 'important');
+      }
+    }
+    const panel = root.querySelector('[data-xyq-pixverse-settings-panel]');
+    if (panel) panel.hidden = visible;
+    // The injected settings root is itself the tabpanel, so querySelector
+    // above does not find it. Keep it visible when PixVerse is selected.
+    root.hidden = visible;
   }
 
   function renderNativePixverseSettings(root) {
     const body = root.querySelector('.xyq-pv-native-settings-body');
     if (!body) return;
-    root.querySelectorAll('[data-pv-native-tab]').forEach(button => {
-      button.classList.toggle('is-active', button.dataset.pvNativeTab === state.settingsTab);
-    });
     body.replaceChildren();
-    if (state.settingsTab === 'account') renderAccountSettings(body, false);
-    else renderModelSettings(body);
+    const account = document.createElement('section');
+    account.className = 'xyq-pv-native-settings-section';
+    void renderAccountSettings(account, false);
+    const models = document.createElement('section');
+    models.className = 'xyq-pv-native-settings-section';
+    renderModelSettings(models);
+    body.append(account, models);
   }
 
   function installNativePixverseSettings() {
-    const dialog = findNativeAgentSettingsDialog();
-    if (!dialog) {
+    const dialog = findNativeSettingsDialog();
+    const tabList = dialog && nativeSettingsTabList(dialog);
+    if (!dialog || !tabList) {
       if (!state.nativeSettingsRoot?.isConnected) state.nativeSettingsRoot = null;
       return;
     }
-    let root = dialog.querySelector('[data-xyq-pixverse-native-settings]');
+    let root = dialog.querySelector('[data-xyq-pixverse-settings-panel]');
     if (!root) {
-      root = document.createElement('section');
-      root.className = 'xyq-pv-native-settings';
-      root.dataset.xyqPixverseNativeSettings = 'true';
-      const header = document.createElement('div');
-      header.className = 'xyq-pv-native-settings-header';
-      const title = document.createElement('strong');
-      title.textContent = 'PixVerse';
-      const hint = document.createElement('span');
-      hint.textContent = 'CLI 模型与账号';
-      header.append(title, hint);
-      const tabs = document.createElement('nav');
-      tabs.className = 'xyq-pv-native-settings-tabs';
-      tabs.innerHTML = '<button type="button" data-pv-native-tab="models">模型</button><button type="button" data-pv-native-tab="account">PixVerse 账号</button>';
+      const tabs = nativeSettingsTabs(tabList);
+      const tabTemplate = tabs.find(tab => !tab.disabled && tab.getAttribute('aria-disabled') !== 'true');
+      if (!tabTemplate) return;
+      const tab = tabTemplate.cloneNode(true);
+      tab.replaceChildren(document.createTextNode('PixVerse'));
+      tab.removeAttribute('id');
+      tab.removeAttribute('aria-controls');
+      tab.removeAttribute('aria-labelledby');
+      tab.removeAttribute('aria-selected');
+      tab.removeAttribute('aria-current');
+      tab.removeAttribute('data-state');
+      tab.removeAttribute('tabindex');
+      tab.removeAttribute('data-disabled');
+      tab.removeAttribute('disabled');
+      tab.dataset.xyqPixverseSettingsTab = 'true';
+      tab.type = 'button';
+      if (tab.matches('[role="tab"]')) tab.setAttribute('role', 'tab');
+
+      const panelTemplate = dialog.querySelector('[role="tabpanel"]');
+      const panel = panelTemplate?.cloneNode(false) || document.createElement('section');
+      panel.dataset.xyqPixverseSettingsPanel = 'true';
+      panel.removeAttribute('id');
+      panel.id = 'xyq-pixverse-settings-panel';
+      panel.removeAttribute('aria-labelledby');
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('data-state', 'inactive');
+      panel.hidden = true;
+      tab.setAttribute('aria-controls', panel.id);
       const body = document.createElement('div');
       body.className = 'xyq-pv-native-settings-body';
-      root.append(header, tabs, body);
-      root.addEventListener('click', event => {
-        const button = event.target instanceof Element ? event.target.closest('[data-pv-native-tab]') : null;
-        if (!button) return;
-        state.settingsTab = button.dataset.pvNativeTab === 'account' ? 'account' : 'models';
-        if (state.settingsTab === 'account') state.accountInfo = null;
+      panel.append(body);
+      tab.addEventListener('click', async event => {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        snapshotNativeSettingsTabs(root, nativeSettingsTabs(tabList));
+        for (const other of nativeSettingsTabs(tabList)) {
+          other.setAttribute('aria-selected', 'false');
+          other.setAttribute('data-state', 'inactive');
+          other.setAttribute('tabindex', '-1');
+        }
+        tab.setAttribute('aria-selected', 'true');
+        tab.setAttribute('data-state', 'active');
+        tab.setAttribute('tabindex', '0');
+        panel.setAttribute('data-state', 'active');
+        state.nativeSettingsRoot = root;
+        state.accountInfo = state.accountInfo || null;
+        setNativeSettingsPanelsVisible(root, dialog, false);
         renderNativePixverseSettings(root);
+        await loadCapabilities();
+        if (state.nativeSettingsRoot === root && root.isConnected) renderNativePixverseSettings(root);
       });
-      nativeSettingsContentHost(dialog).append(root);
+      tabList.append(tab);
+      const panelHost = panelTemplate?.parentElement || tabList.parentElement;
+      panelHost.append(panel);
+      dialog.addEventListener('click', event => {
+        const target = event.target instanceof Element ? event.target.closest('[role="tab"],button,[role="button"]') : null;
+        if (!target || target === tab || !tabList.contains(target) || state.nativeSettingsRoot !== root) return;
+        setNativeSettingsPanelsVisible(root, dialog, true);
+        restoreNativeSettingsTabs(root, nativeSettingsTabs(tabList));
+        tab.setAttribute('aria-selected', 'false');
+        tab.setAttribute('data-state', 'inactive');
+        tab.setAttribute('tabindex', '-1');
+        panel.setAttribute('data-state', 'inactive');
+        state.nativeSettingsRoot = null;
+      }, true);
+      root = panel;
+    } else {
+      const tab = tabList.querySelector('[data-xyq-pixverse-settings-tab]');
+      if (tab && state.nativeSettingsRoot === root && !root.hidden) {
+        setNativeSettingsPanelsVisible(root, dialog, false);
+        renderNativePixverseSettings(root);
+      }
     }
-    state.nativeSettingsRoot = root;
-    state.settingsTab = state.settingsTab || 'models';
-    renderNativePixverseSettings(root);
+    if (!state.nativeSettingsRoot?.isConnected) state.nativeSettingsRoot = null;
   }
 
-  function containsNativeAgentSettings(node) {
+  function containsNativeSettings(node) {
     if (!(node instanceof Element)) return false;
-    const selectors = '[role="dialog"],[aria-modal="true"],[data-slot="dialog-content"]';
-    if (!node.matches(selectors) && !node.querySelector(selectors)) return false;
     const matches = element => {
       const text = String(element.innerText || element.textContent || '').replace(/\s+/g, ' ');
-      return text.includes('Agent 设置') && text.includes('自动生成倒计时') && text.includes('定时任务');
+      return text.includes('登录设备管理') && text.includes('账号管理') && text.includes('通用');
     };
-    return (node.matches(selectors) && matches(node)) || [...node.querySelectorAll(selectors)].some(matches);
+    return matches(node) || [...node.querySelectorAll('[role="dialog"],[aria-modal="true"],[data-slot="dialog-content"],section,div')].some(matches);
   }
 
   function observeNativeSettingsPortals() {
     const observer = new MutationObserver(records => {
-      const opened = records.some(record => [...record.addedNodes].some(containsNativeAgentSettings));
+      const opened = records.some(record => [...record.addedNodes].some(containsNativeSettings));
       if (opened) requestAnimationFrame(() => requestAnimationFrame(installNativePixverseSettings));
       const closed = records.some(record => [...record.removedNodes].some(node =>
-        node instanceof Element && (node.matches('[data-xyq-pixverse-native-settings]') || node.querySelector('[data-xyq-pixverse-native-settings]'))));
+        node instanceof Element && node.matches('[data-xyq-pixverse-settings-panel]')));
       if (closed) state.nativeSettingsRoot = null;
     });
     observer.observe(document.body, { childList: true, subtree: true });
-  }
-
-  async function openPixverseSettings() {
-    await loadCapabilities();
-    await loadHiddenModels();
-    state.settingsTab = state.settingsTab || 'models';
-    if (!findNativeAgentSettingsDialog()) findTextButton('Agent 设置')?.click();
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      const dialog = findNativeAgentSettingsDialog();
-      if (dialog) {
-        state.nativeSettingsRoot = null;
-        installNativePixverseSettings();
-      } else {
-        state.error = '没有找到小云雀原生 Agent 设置窗口；PixVerse 设置暂不可用。';
-      }
-    }));
   }
 
   function findTextButton(text) {
@@ -2559,32 +2668,7 @@
   }
 
   function installPixverseUserMenu() {
-    const candidates = [...document.querySelectorAll('[role="menuitem"],button,[role="button"]')];
-    const teamEntry = candidates.find(item => String(item.textContent || '').replace(/\s+/g, ' ').trim() === '创建团队空间');
-    const priorEntry = document.querySelector('[data-xyq-pixverse-user-menu-entry]');
-    if (!teamEntry && !priorEntry) return;
-    const menuSource = teamEntry || priorEntry;
-    const menu = menuSource.closest('[role="menu"],[data-slot="dropdown-menu-content"],[data-radix-menu-content]') || menuSource.parentElement;
-    if (!menu) return;
-    const item = teamEntry ? (teamEntry.closest('[role="menuitem"],button,[role="button"]') || teamEntry) : null;
-    let accountEntry = menu.querySelector('[data-xyq-pixverse-user-menu-entry]');
-    if (!accountEntry) {
-      accountEntry = document.createElement('button');
-      accountEntry.type = 'button';
-      accountEntry.className = 'xyq-pv-user-menu-entry';
-      accountEntry.dataset.xyqPixverseUserMenuEntry = 'true';
-      accountEntry.addEventListener('click', () => {
-        state.settingsTab = 'account';
-        openPixverseSettings();
-      });
-      if (item) item.insertAdjacentElement('beforebegin', accountEntry);
-      else menu.append(accountEntry);
-    }
-    const balance = state.balanceDisplay?.value || '—';
-    accountEntry.textContent = state.balance == null
-      ? 'PixVerse 账号：未登录'
-      : `PixVerse 账号：已登录 · 余额 ${balance}`;
-    if (item && item !== accountEntry) item.remove();
+    document.querySelectorAll('[data-xyq-pixverse-user-menu-entry]').forEach(entry => entry.remove());
   }
 
   function removeFloatingTutorialAction() {
@@ -2692,7 +2776,7 @@
       if (!line) return;
       if (output) appendAuthOutput(output, line);
       state.authRunning = true;
-      const cancel = document.querySelector('#xyq-pv-settings-root [data-pv-auth-cancel]');
+      const cancel = document.querySelector('[data-xyq-pixverse-settings-panel] [data-pv-auth-cancel]');
       if (cancel) cancel.hidden = false;
     });
     window.electronAPI?.onPixverseAuthFinished?.(async result => {
@@ -2795,6 +2879,8 @@
     '#xyq-pixverse-result-root',
     '#xyq-pv-settings-root',
     '[data-xyq-pixverse-native-settings]',
+    '[data-xyq-pixverse-settings-panel]',
+    '[data-xyq-pixverse-settings-tab]',
     '[data-xyq-pixverse-settings-entry]',
     '[data-xyq-pixverse-user-menu-entry]',
     '.xyq-chatgpt-mode-toggle',
@@ -2816,6 +2902,12 @@
   });
   observer.observe(document.getElementById('root') || document.documentElement, { childList: true, subtree: true });
   observeNativeSettingsPortals();
+  document.addEventListener('click', event => {
+    const target = event.target instanceof Element ? event.target.closest('button,[role="button"],[role="menuitem"]') : null;
+    if (!target || String(target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim() !== '设置') return;
+    requestAnimationFrame(() => requestAnimationFrame(installNativePixverseSettings));
+    setTimeout(installNativePixverseSettings, 240);
+  }, true);
   let lastSelection = selectionSnapshot();
   const selectionObserver = new MutationObserver(records => {
     const selectionChanged = records.some(record => {
