@@ -63,7 +63,7 @@ window.__xyqDroppedFiles=XYQ_DROPPED_FILES;
 window.__xyqIsDroppedFile=function(file){return!!file&&typeof file==="object"&&XYQ_DROPPED_FILES.has(file);};
 window.__xyqDroppedFilePath=function(file){return XYQ_DROPPED_PATHS.get(file)||xyqDropNativePath(file)||"";};
 window.addEventListener("drop",function(e){try{var transfer=e.dataTransfer,files=transfer&&transfer.files?Array.from(transfer.files):[];if(!files.length&&transfer&&transfer.items)for(var i=0;i<transfer.items.length;i++){var item=transfer.items[i];if(item&&item.kind==="file"){var dropped=item.getAsFile();if(dropped)files.push(dropped);}}var queuedPathCount=0;for(var j=0;j<files.length;j++){var file=files[j];if(!file)continue;XYQ_DROPPED_FILES.add(file);var path=xyqDropNativePath(file);if(path){XYQ_DROPPED_PATHS.set(file,path);xyqDropQueue(file,path);queuedPathCount++;}}xyqUploadDiag("drop",{fileCount:files.length,queuedPathCount:queuedPathCount});}catch(_e){xyqUploadDiag("drop-error",{error:true});}},true);
-window.addEventListener("change",function(e){var target=e.target;if(target&&target.tagName==="INPUT"&&String(target.type).toLowerCase()==="file"){var queuedKeyCount=XYQ_DROPPED_BY_KEY.size,queuedPathCount=XYQ_DROPPED_BY_PATH.size;XYQ_DROPPED_BY_KEY.clear();XYQ_DROPPED_BY_PATH.clear();xyqUploadDiag("picker-change",{clearedKeyCount:queuedKeyCount,clearedPathCount:queuedPathCount});}},true);
+window.addEventListener("change",function(e){var target=e.target;if(target&&target.tagName==="INPUT"&&String(target.type).toLowerCase()==="file"){var queuedKeyCount=XYQ_DROPPED_BY_KEY.size,queuedPathCount=XYQ_DROPPED_BY_PATH.size;XYQ_DROPPED_BY_KEY.clear();XYQ_DROPPED_BY_PATH.clear();var selectedFiles=target.files?Array.from(target.files):[],nativePathCount=0;for(var i=0;i<selectedFiles.length;i++)if(xyqDropNativePath(selectedFiles[i]))nativePathCount++;xyqUploadDiag("picker-change",{clearedKeyCount:queuedKeyCount,clearedPathCount:queuedPathCount,selectedFileCount:selectedFiles.length,nativePathCount:nativePathCount});}},true);
 var _xyqServerPort=0;
 function xyqServerPort(){if(_xyqServerPort)return Promise.resolve(_xyqServerPort);try{if(window.electronAPI&&window.electronAPI.serverPort)return window.electronAPI.serverPort().then(function(p){_xyqServerPort=p||0;return _xyqServerPort;}).catch(function(){return 0;});}catch(e){}return Promise.resolve(0);}
 function xyqLocalMediaUrl(mediaId){return _xyqServerPort?("http://127.0.0.1:"+_xyqServerPort+"/__local-media__/"+mediaId):"";}
@@ -252,11 +252,11 @@ function handleUpload(fd){
   var file=null,fname="";
   try{file=fd.get("file")||fd.get("image")||fd.get("media");if(file){fname=file.name||fd.get("file_name")||"";}}catch(e){}
   if(!file||typeof file!=="object"||typeof file.size!=="number")return Promise.resolve(ok({}));
-  // 仅拖拽进来的文件走真实路径引用；文件选择器上传继续使用 IndexedDB mock。
-  if(window.__xyqIsDroppedFile&&window.__xyqIsDroppedFile(file)&&window.electronAPI){
-    var localPath="";try{localPath=(window.__xyqDroppedFilePath&&window.__xyqDroppedFilePath(file))||file.path||window.electronAPI.getPathForFile(file)||"";}catch(_e){}
+  // Electron 中从节点上传按钮选择的文件和拖拽文件都只登记原路径，不复制内容或请求云端凭证。
+  if(window.electronAPI){
+    var isDropped=!!(window.__xyqIsDroppedFile&&window.__xyqIsDroppedFile(file)),localPath="";try{localPath=(isDropped&&window.__xyqDroppedFilePath&&window.__xyqDroppedFilePath(file))||xyqDropNativePath(file);}catch(_e){}
     if(localPath&&window.electronAPI.registerMedia)return storePathReference(file,localPath,fname);
-    return Promise.resolve({ret:"1",errmsg:"无法读取拖拽文件的本地路径，未执行上传",message:"local path unavailable",code:1,status_code:1,data:{}});
+    return Promise.resolve({ret:"1",errmsg:"无法读取本地文件路径，未执行云端上传",message:"local path unavailable",code:1,status_code:1,data:{}});
   }
   return storeUploadedBlob(file,fname);
 }
@@ -282,10 +282,9 @@ function storePathReference(file,filePath,fname){
   });
 }
 window.__xyqLocalUpload=function(file){
-  if(!file||!window.__xyqIsDroppedFile||!window.__xyqIsDroppedFile(file))return Promise.reject(new Error("仅支持拖拽文件的本地路径登记"));
-  var fname=file.name||"本地文件",api=window.electronAPI,localPath="";
-  try{localPath=(window.__xyqDroppedFilePath&&window.__xyqDroppedFilePath(file))||file.path||(api&&api.getPathForFile?api.getPathForFile(file):"")||"";}catch(_e){}
-  if(!api||!api.registerMedia||!localPath)return Promise.reject(new Error("无法读取拖拽文件的本地路径，未执行云端上传"));
+  var isDropped=!!(file&&window.__xyqIsDroppedFile&&window.__xyqIsDroppedFile(file)),fname=file&&file.name||"本地文件",api=window.electronAPI,localPath="";
+  try{localPath=(isDropped&&window.__xyqDroppedFilePath&&window.__xyqDroppedFilePath(file))||xyqDropNativePath(file);}catch(_e){}
+  if(!file||!api||!api.registerMedia||!localPath)return Promise.reject(new Error("无法读取本地文件路径，未执行云端上传"));
   return storePathReference(file,localPath,fname).then(function(r){
     if(!r||r.ret!=="0"||!r.data)throw new Error(r&&r.errmsg||"本地引用登记失败");
     var d=r.data||{},mediaId=d.asset_id||d.assetId;
@@ -344,7 +343,7 @@ function handle(path,method,bodyStr){
     return{message:"success",data:{}};
   }
   switch(path){
-    case "/api/biz/v1/common/get_upload_sign":XYQ_UPLOAD_SIGN_REQUEST_COUNT++;xyqUploadDiag("get-upload-sign",{requestCount:XYQ_UPLOAD_SIGN_REQUEST_COUNT});return{ret:"1",errmsg:"本地版不走云端上传：拖拽文件应走路径登记",message:"local only",code:1,status_code:1,data:{}};
+    case "/api/biz/v1/common/get_upload_sign":XYQ_UPLOAD_SIGN_REQUEST_COUNT++;xyqUploadDiag("get-upload-sign",{requestCount:XYQ_UPLOAD_SIGN_REQUEST_COUNT});return{ret:"1",errmsg:"本地版不走云端上传：未取得本地文件路径",message:"local only",code:1,status_code:1,data:{}};
     case "/api/biz/v1/asset/create_v2":return serveLocalAssetCreate(body);
     case "/api/biz/v1/asset/query":{
       return serveQuery((body&&body.pippit_asset_ids)||[]);
