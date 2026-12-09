@@ -236,7 +236,8 @@ function blockExternalRequests() {
         callback({ redirectURL: u.href.replace(/^https:/i, "http:") });
         return;
       }
-      allow = (isCurrentLocalServer && u.protocol === "http:") || PIXVERSE_MEDIA_ORIGINS.has(u.origin);
+      const isPixverseMedia = u.protocol === "https:" && (u.hostname === "pixverse.ai" || u.hostname.endsWith(".pixverse.ai"));
+      allow = (isCurrentLocalServer && u.protocol === "http:") || PIXVERSE_MEDIA_ORIGINS.has(u.origin) || isPixverseMedia;
       if (!allow) {
         blockedExternalRequestCount += 1;
         console.warn(`[network] blocked external origin ${u.origin}`);
