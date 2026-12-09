@@ -167,7 +167,7 @@ function applyBatchPatch(body){
 }
 function mediaRecord(id,entry,url){
   var displayName=entry.missing?(entry.name+"（原文件已移动或删除）"):entry.name;
-  if(entry.kind==="video")return{pippit_asset_id:id,PippitAssetID:id,asset_id:id,version:1,Version:1,video:{name:displayName,preview_url:url,download_url:url,origin_url:url,origin_cover_url:url,cover_url:url,duration_ms:entry.durationMs||0,width:entry.width||0,height:entry.height||0},VideoInfo:{Name:displayName,PreviewUrl:url,DownloadUrl:url,OriginUrl:url,OriginCoverUrl:url,CoverUrl:url,DurationMs:entry.durationMs||0,Width:entry.width||0,Height:entry.height||0}};
+  if(entry.kind==="video")return{pippit_asset_id:id,PippitAssetID:id,asset_id:id,version:1,Version:1,video:{name:displayName,preview_url:url,download_url:url,origin_url:url,duration_ms:entry.durationMs||0,width:entry.width||0,height:entry.height||0},VideoInfo:{Name:displayName,PreviewUrl:url,DownloadUrl:url,OriginUrl:url,DurationMs:entry.durationMs||0,Width:entry.width||0,Height:entry.height||0}};
   if(entry.kind==="audio")return{pippit_asset_id:id,PippitAssetID:id,asset_id:id,version:1,Version:1,audio:{name:displayName,preview_url:url,download_url:url,origin_url:url,duration_ms:entry.durationMs||0},AudioInfo:{Name:displayName,PreviewUrl:url,DownloadUrl:url,OriginUrl:url,DurationMs:entry.durationMs||0}};
   return{pippit_asset_id:id,PippitAssetID:id,asset_id:id,version:1,Version:1,image:{name:displayName,preview_url:url,download_url:url,origin_url:url,width:entry.width||0,height:entry.height||0},ImageInfo:{Name:displayName,PreviewUrl:url,DownloadUrl:url,OriginUrl:url,Width:entry.width||0,Height:entry.height||0}};
 }
@@ -189,7 +189,7 @@ function serveMget(aids){
     if(id===IMG_MEDIA)return Promise.resolve({asset_id:IMG_MEDIA,pippit_asset_id:IMG_MEDIA,file_id:IMG_MEDIA,download_url:IMG_URL,preview_url:IMG_URL,origin_url:IMG_URL,width:2048,height:1152,mime:"image/webp",format:"webp",size:120000});
     if(id===VID_MEDIA)return Promise.resolve({asset_id:VID_MEDIA,pippit_asset_id:VID_MEDIA,file_id:VID_MEDIA,download_url:VID_URL,preview_url:VID_URL,origin_url:VID_URL,width:1280,height:720,duration_ms:8000,cover_url:IMG2_URL,mime:"video/mp4",format:"mp4",size:450000});
     var entry=MEDIA_INDEX[id];
-    if(entry)return mediaBlobUrl(id).then(function(u){return{asset_id:id,pippit_asset_id:id,file_id:id,download_url:u,preview_url:u,origin_url:u,width:entry.width||0,height:entry.height||0,duration_ms:entry.durationMs||0,cover_url:entry.kind==="video"?u:"",mime:entry.type||"",size:entry.size||0};});
+    if(entry)return mediaBlobUrl(id).then(function(u){return{asset_id:id,pippit_asset_id:id,file_id:id,download_url:u,preview_url:u,origin_url:u,width:entry.width||0,height:entry.height||0,duration_ms:entry.durationMs||0,mime:entry.type||"",size:entry.size||0};});
     return Promise.resolve({asset_id:id,pippit_asset_id:id,file_id:id,download_url:"",preview_url:"",width:0,height:0});
   });
   return Promise.all(jobs).then(function(infos){return ok(infos);});
@@ -203,6 +203,24 @@ function measureMedia(blob,kind){
       if(kind==="image"){var im=new Image();im.onload=function(){fin({width:im.naturalWidth||0,height:im.naturalHeight||0});try{URL.revokeObjectURL(u);}catch(e){}};im.onerror=function(){fin({});};im.src=u;}
       else if(kind==="video"||kind==="audio"){var v=document.createElement(kind);v.preload="metadata";v.onloadedmetadata=function(){fin({width:v.videoWidth||0,height:v.videoHeight||0,durationMs:Math.round((v.duration||0)*1000)});try{URL.revokeObjectURL(u);}catch(e){}};v.onerror=function(){fin({});};v.src=u;}
       else fin({});
+    }catch(e){fin({});}
+  });
+}
+function measureMediaUrl(url,kind){
+  return new Promise(function(res){
+    var done=false,target=null,timer=setTimeout(function(){fin({});},5000);
+    function fin(d){if(done)return;done=true;clearTimeout(timer);res(d||{});}
+    try{
+      if(kind==="image"){
+        target=new Image();
+        target.onload=function(){fin({width:target.naturalWidth||0,height:target.naturalHeight||0});};
+        target.onerror=function(){fin({});};
+        target.src=url;
+      }else if(kind==="video"||kind==="audio"){
+        target=document.createElement(kind);target.preload="metadata";target.muted=true;target.playsInline=true;
+        target.onloadedmetadata=function(){fin({width:target.videoWidth||0,height:target.videoHeight||0,durationMs:Math.round((target.duration||0)*1000)});};
+        target.onerror=function(){fin({});};target.src=url;target.load();
+      }else fin({});
     }catch(e){fin({});}
   });
 }
@@ -264,19 +282,26 @@ function storePathReference(file,filePath,fname){
   GEN_SEQ+=1;SAVED_GEN=GEN_SEQ;
   var mediaId="900000000008"+(100+GEN_SEQ);
   var assetId="900000000009"+(100+GEN_SEQ);
-  var type=file.type||"";
+  var name=fname||file.name||"本地文件",ext=(name.split(".").pop()||"").toLowerCase();
+  var inferredTypes={mp4:"video/mp4",m4v:"video/mp4",mov:"video/quicktime",webm:"video/webm",mkv:"video/x-matroska",avi:"video/x-msvideo",png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",avif:"image/avif"};
+  var type=file.type||inferredTypes[ext]||"";
   var kind=type.indexOf("video/")===0?"video":(type.indexOf("audio/")===0?"audio":"image");
-  var name=fname||file.name||"本地文件";
   var entry={mediaId:mediaId,filePath:filePath,assetId:assetId,name:name,type:type,size:file.size||0,kind:kind,width:0,height:0,durationMs:0,missing:false};
   MEDIA_INDEX[mediaId]=entry;MEDIA_INDEX[assetId]=entry;
   persistState();
   var api=window.electronAPI;
-  return Promise.resolve().then(function(){return api.registerMedia(mediaId,filePath,name);}).then(function(){
-    return xyqServerPort();
+  return Promise.resolve().then(function(){return api.registerMedia(mediaId,filePath,name);}).then(function(result){
+    if(result&&result.ok===false)throw new Error(result.error||"本地文件登记失败");
+    return xyqServerPort().then(function(port){if(!port)throw new Error("本地媒体服务未就绪");return port;});
   }).then(function(){
     var url=xyqLocalMediaUrl(mediaId);
-    var data={asset_id:mediaId,assetId:mediaId,pippit_asset_id:assetId,pippitAssetId:assetId,md5:"",file_name:name,name:name,download_url:url,preview_url:url,origin_url:url,url:url,width:0,height:0,duration_ms:0,duration:0,size:entry.size,mime:type,format:(name.split(".").pop()||"")};
-    return{ret:"0",errmsg:"",message:"success",code:0,status_code:0,data:data};
+    if(!url)throw new Error("无法生成本地媒体地址");
+    return measureMediaUrl(url,kind).then(function(dims){
+      entry.width=Number(dims.width)||0;entry.height=Number(dims.height)||0;entry.durationMs=Number(dims.durationMs)||0;
+      persistState();
+      var data={asset_id:mediaId,assetId:mediaId,pippit_asset_id:assetId,pippitAssetId:assetId,md5:"",file_name:name,name:name,download_url:url,preview_url:url,origin_url:url,url:url,width:entry.width,height:entry.height,duration_ms:entry.durationMs,duration:entry.durationMs?Math.round(entry.durationMs/1000):0,size:entry.size,mime:type,format:ext};
+      return{ret:"0",errmsg:"",message:"success",code:0,status_code:0,data:data};
+    });
   }).catch(function(err){
     return{ret:"1",errmsg:"本地引用登记失败："+String(err&&err.message||err),message:"local reference failed",code:1,status_code:1,data:{}};
   });

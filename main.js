@@ -37,10 +37,15 @@ const MIME = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
+  ".avif": "image/avif",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
   ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".mov": "video/quicktime",
   ".webm": "video/webm",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
   ".mp3": "audio/mpeg",
   ".wasm": "application/wasm",
   ".woff": "font/woff",
@@ -1005,5 +1010,14 @@ async function createWindow() {
 }
 
 app.whenReady().then(createWindow);
-app.on("window-all-closed", () => { app.quit(); });
-app.on("activate", () => { if (!win) createWindow(); });
+app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
+app.on("activate", () => {
+  if (!win || win.isDestroyed()) {
+    win = null;
+    createWindow().catch(error => console.error("[window] reopen failed:", error && error.message || error));
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  if (!win.isVisible()) win.show();
+  win.focus();
+});
