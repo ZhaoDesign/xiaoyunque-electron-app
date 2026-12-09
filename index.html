@@ -67,9 +67,11 @@ window.addEventListener("change",function(e){var target=e.target;if(target&&targ
 var _xyqServerPort=0;
 function xyqServerPort(){if(_xyqServerPort)return Promise.resolve(_xyqServerPort);try{if(window.electronAPI&&window.electronAPI.serverPort)return window.electronAPI.serverPort().then(function(p){_xyqServerPort=p||0;return _xyqServerPort;}).catch(function(){return 0;});}catch(e){}return Promise.resolve(0);}
 function xyqLocalMediaUrl(mediaId){return _xyqServerPort?("http://127.0.0.1:"+_xyqServerPort+"/__local-media__/"+mediaId):"";}
-function rewriteIn(str){try{for(var u in MEDIA_BY_BLOB){if(str.indexOf(u)>=0)str=str.split(u).join("xyq-media://"+MEDIA_BY_BLOB[u]);}}catch(e){}return str}
+function rewriteIn(str){try{for(var u in MEDIA_BY_BLOB){if(str.indexOf(u)>=0)str=str.split(u).join("xyq-media://"+MEDIA_BY_BLOB[u]);}str=str.replace(/https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/__local-media__\/(\d+)/gi,"xyq-media://$1");}catch(e){}return str}
 function rewriteOut(str){
-  if(!str||str.indexOf("xyq-media://")<0)return Promise.resolve(str);
+  if(!str)return Promise.resolve(str);
+  str=rewriteIn(str);
+  if(str.indexOf("xyq-media://")<0)return Promise.resolve(str);
   var ids={},m,re=/xyq-media:\/\/([0-9]+)/g;
   while((m=re.exec(str))!==null)ids[m[1]]=1;
   return Promise.all(Object.keys(ids).map(function(id){return mediaBlobUrl(id).then(function(u){return[id,u]})})).then(function(pairs){var out=str;for(var i=0;i<pairs.length;i++){out=out.split("xyq-media://"+pairs[i][0]).join(pairs[i][1]||"");}return out;});
@@ -81,7 +83,7 @@ function idbGet(id){return idbOpen().then(function(db){return new Promise(functi
 function mediaBlobUrl(id){
   var entry=MEDIA_INDEX[id];
   if(entry&&entry.missing)return Promise.resolve("");
-  if(entry&&entry.filePath){return xyqServerPort().then(function(){return xyqLocalMediaUrl(id);});}
+  if(entry&&entry.filePath){return xyqServerPort().then(function(){return xyqLocalMediaUrl(entry.mediaId||id);});}
   var key=entry&&entry.blobKey?entry.blobKey:id;
   if(BLOB_BY_MEDIA[key])return Promise.resolve(BLOB_BY_MEDIA[key]);
   return idbGet(key).then(function(b){if(!b)return "";var u=URL.createObjectURL(b);BLOB_BY_MEDIA[key]=u;MEDIA_BY_BLOB[u]=key;return u;}).catch(function(){return ""});
