@@ -12,9 +12,13 @@ const path = require("path");
 const os = require("os");
 const { spawn } = require("child_process");
 const chokidar = require("chokidar");
+const APP_PROCESS_STARTED_AT = Date.now();
 
 const APP_DIR = __dirname; // index.html + assets/ 所在目录
-const PORTS = [8321, 8322, 8323, 8324];
+const requestedPort = Number(process.env.XYQ_PORT);
+const PORTS = Number.isInteger(requestedPort) && requestedPort > 0 && requestedPort < 65536
+  ? [requestedPort]
+  : [8321, 8322, 8323, 8324];
 const APP_TITLE = "小云雀画布";
 const PIXVERSE_MEDIA_ORIGINS = new Set(["https://media.pixverse.ai"]);
 const PIXVERSE_CAPABILITIES_CACHE = new Map();
@@ -255,6 +259,7 @@ function serveFile(req, res, filePath) {
         end = Math.min(end, st.size - 1);
         res.writeHead(206, {
           "Content-Type": type, "Accept-Ranges": "bytes",
+          "Cache-Control": "no-store",
           "Content-Range": `bytes ${start}-${end}/${st.size}`,
           "Content-Length": end - start + 1,
         });
@@ -262,7 +267,7 @@ function serveFile(req, res, filePath) {
         return;
       }
     }
-    res.writeHead(200, { "Content-Type": type, "Accept-Ranges": "bytes", "Content-Length": st.size });
+    res.writeHead(200, { "Content-Type": type, "Accept-Ranges": "bytes", "Cache-Control": "no-store", "Content-Length": st.size });
     fs.createReadStream(filePath).pipe(res);
   });
 }
@@ -701,6 +706,16 @@ function setupIpc() {
         if (p.prompt) args.push("--prompt", String(p.prompt));
         if (p.model) args.push("--model", String(p.model));
         if (p.quality) args.push("--quality", String(p.quality));
+        if (p.detailLevel != null) {
+          const capabilityResult = await loadPixverseCapabilities("image");
+          const detail = capabilityResult?.ok
+            ? capabilityResult.data?.capability?.models?.[p.model]?.parameters?.detail_level
+            : null;
+          if (!detail || detail.supported === false || !Array.isArray(detail.enum) || !detail.enum.includes(p.detailLevel)) {
+            throw new Error(`模型 ${String(p.model || "")} 的 capabilities 未声明 detail_level=${String(p.detailLevel)}。`);
+          }
+          args.push("--detail-level", String(p.detailLevel));
+        }
         if (refs.length === 1) args.push("--image", refs[0]);
         if (refs.length > 1) args.push("--images", ...refs);
       } else if (p.mode === "transition" && refs.length >= 2) {
@@ -836,7 +851,30 @@ async function createWindow() {
   });
   win.once("ready-to-show", () => win.show());
   win.webContents.on("console-message", (_e, level, message) => {
-    try { console.log(`[renderer:${level}] ${message}`); } catch (e) {}
+    try {
+      if (process.env.XYQ_DIAG !== "1") return;
+      const safePrefixes = [
+        "[XYQ_COORDINATOR_START] ",
+        "[XYQ_COORDINATOR_LOADING] ",
+        "[XYQ_COORDINATOR_MANAGER_START] ",
+        "[XYQ_COORDINATOR_ROOT_CALLBACK] ",
+        "[XYQ_COORDINATOR_SHOWCASE_UID] ",
+        "[XYQ_HYDRATE_GATE_IN] ",
+        "[XYQ_HYDRATE_GATE_OUT] ",
+        "[XYQ_QUERY_ROOT_DOC] ",
+        "[XYQ_NODE_SELECTION_DIAG]",
+        "[XYQ_RUNTIME_SELECTION_DIAG]",
+        "[XYQ_UPLOAD_DIAG]",
+        "[XYQ_PROJECT_PAGE_READY_GATE] ",
+        "[XYQ_CANVAS_MOUNTED]",
+      ];
+      if (!safePrefixes.some(prefix => message.startsWith(prefix))) return;
+      const line = message.slice(0, 1200);
+      console.log(`[renderer:${level}] ${line}`);
+      if (message.startsWith("[XYQ_CANVAS_MOUNTED]")) {
+        console.log(`[XYQ_CANVAS_MOUNTED_AFTER_MS] ${Date.now() - APP_PROCESS_STARTED_AT} ${line.slice("[XYQ_CANVAS_MOUNTED]".length)}`);
+      }
+    } catch (e) {}
   });
   if (process.env.XYQ_PRINT_SUBMIT_RUN === "1") {
     win.webContents.on("did-finish-load", () => {
@@ -892,26 +930,64 @@ async function createWindow() {
 
   // 诊断模式：XYQ_DIAG=1 时，仅输出脱敏启动状态并自动退出（给离线启动排查用）
   if (process.env.XYQ_DIAG === "1") {
+    win.webContents.executeJavaScript(`(() => {
+      const root = document.querySelector("#root") || document.documentElement;
+      let settled = false;
+      let observer;
+      const isVisible = node => {
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth && style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
+      };
+      const check = () => {
+        if (settled) return;
+        const nodes = Array.from(document.querySelectorAll(".react-flow__node"));
+        const visibleNodes = nodes.filter(isVisible);
+        const demoNodes = {
+          image: visibleNodes.some(node => (node.textContent || "").includes("示例图片")),
+          video: visibleNodes.some(node => (node.textContent || "").includes("示例视频")),
+          text: visibleNodes.some(node => (node.textContent || "").includes("示例文本")),
+        };
+        if (Object.values(demoNodes).every(Boolean)) {
+          settled = true;
+          observer?.disconnect();
+          console.log("[XYQ_CANVAS_MOUNTED]" + JSON.stringify({ visibleNodeCount: visibleNodes.length, demoNodes, elapsedSinceDocumentStartMs: Math.round(performance.now()) }));
+        }
+      };
+      observer = new MutationObserver(check);
+      observer.observe(root, { childList: true, subtree: true, attributes: true });
+      check();
+      setTimeout(() => observer.disconnect(), 14000);
+    })()`).catch(() => {});
     setTimeout(async () => {
       try {
         const info = await win.webContents.executeJavaScript(`(() => {
           const r = document.getElementById('root');
           const pend = performance.getEntriesByType('resource').filter(e => e.responseEnd === 0).map(e => e.name.slice(0, 120));
           const safeUrl = (raw) => { try { const u = new URL(raw, location.href); return u.host + u.pathname; } catch (_) { return String(raw || "").split("?")[0].slice(0, 140); } };
-          const safeError = (raw) => String(raw || "").replace(/https?:\\/\\/[^\\s'"]+/g, (v) => safeUrl(v));
-          const storage = (() => { try { const keys = []; let bytes = 0; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); keys.push(k); bytes += String(localStorage.getItem(k) || "").length; } return { keys, bytes, hasTeaCache: !!localStorage.getItem("__tea_cache_tokens_795647"), hasMsuuid: !!localStorage.getItem("__msuuid__") }; } catch (e) { return { error: String(e && e.message || e) }; } })();
+          const flowNodes = Array.from(document.querySelectorAll(".react-flow__node"));
+          const demoNodes = {
+            image: flowNodes.some(node => (node.textContent || "").includes("示例图片")),
+            video: flowNodes.some(node => (node.textContent || "").includes("示例视频")),
+            text: flowNodes.some(node => (node.textContent || "").includes("示例文本")),
+          };
+          const storage = (() => { try { let bytes = 0; for (let i = 0; i < localStorage.length; i++) bytes += String(localStorage.getItem(localStorage.key(i)) || "").length; return { keyCount: localStorage.length, bytes, hasTeaCache: !!localStorage.getItem("__tea_cache_tokens_795647"), hasMsuuid: !!localStorage.getItem("__msuuid__"), hasLocalCanvasSave: !!localStorage.getItem("xyq_local_save_v1") }; } catch (e) { return { errorCategory: String(e && e.name || "StorageError") }; } })();
           return {
             rootChildren: r ? r.childElementCount : -1,
             rootElCount: r ? r.getElementsByTagName("*").length : -1,
-            rootText: r ? (r.textContent || "").replace(/\s+/g, " ").slice(0, 800) : "",
             rootHasFlow: !!document.querySelector("[class*='react-flow']"),
+            flowNodeCount: flowNodes.length,
+            demoNodes,
             hasCanvasEl: !!document.querySelector("#root canvas"),
             shellPresent: !!document.getElementById("xyq-boot-shell"),
             shellTitle: (document.getElementById("xyq-boot-title") || {}).textContent || "",
             pendingResources: pend.map(safeUrl),
+            diagnosticsEnabled: !!(window.electronAPI && window.electronAPI.diagnosticsEnabled),
             scriptCount: document.scripts.length,
-            errors: (window.__xyqErrors || []).slice(-15).map((e) => ({ type: e.t, message: safeError(e.m) })),
-            mockLog: (window.__xyqMockLog || []).slice(-100).map((e) => ({ method: e.m, target: safeUrl(e.u), bodyLength: String(e.b || "").length })),
+            scriptUrls: Array.from(document.scripts).map((s) => s.src).filter(Boolean).map(safeUrl).slice(-40),
+            jsResources: performance.getEntriesByType("resource").filter((e) => /\\.m?js(?:$|\\?)/i.test(e.name)).map((e) => safeUrl(e.name)).slice(-60),
+            errors: (window.__xyqErrors || []).slice(-15).map((e) => ({ type: e.t, category: String(e.m || "").split(":")[0].slice(0, 80) })),
+            mockLog: (window.__xyqMockLog || []).slice(-100).map((e) => ({ method: e.m, target: safeUrl(e.u) })),
             mockLogTotal: (window.__xyqMockLog || []).length,
             dbgKeys: Object.getOwnPropertyNames(window.__debugger || {}),
             storage,
@@ -921,9 +997,10 @@ async function createWindow() {
           };
         })()`);
         console.log("XYQ_DIAG " + JSON.stringify(info, null, 2));
+        console.log("XYQ_BLOCKED_EXTERNAL_REQUESTS " + blockedExternalRequestCount);
       } catch (e) { console.log("XYQ_DIAG error " + String(e && e.message || e)); }
       app.quit();
-    }, 15000);
+    }, Math.max(15000, Number(process.env.XYQ_DIAG_AUTO_EXIT_MS) || 15000));
   }
 }
 

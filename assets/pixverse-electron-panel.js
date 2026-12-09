@@ -19,6 +19,7 @@
     statuses: new Map(),
     busy: new Set(),
     promptEditors: new WeakSet(),
+    activeNativeTarget: null,
     actionLayoutPending: new WeakSet(),
     actionOffsets: new WeakMap(),
     balance: null,
@@ -122,6 +123,8 @@
         panel = panel.parentElement;
       }
       if (!panel || panel === document.body) continue;
+      panel.classList.add('xyq-pv-prompt-surface');
+      panel.dataset.xyqPromptType = type;
 
       const typeAttribute = type === 'video'
         ? 'data-xyq-selected-video-footer-panel'
@@ -229,6 +232,7 @@
   function labelForModel(model, id) {
     if (id === 'v6') return 'PixVerse V6';
     if (id === 'pixverse-c1') return 'PixVerse C1';
+    if (id === 'gpt-image-2.5-flare') return '智能图片V2.5 Fast';
     return String(model.display_name || id).replace(/^PixVerse\s+/i, '');
   }
 
@@ -264,24 +268,29 @@
     const qualityValues = valuesFor(type, modelId, 'quality');
     const ratioValues = valuesFor(type, modelId, 'aspect_ratio');
     const countValues = generationCountValues(type, modelId);
-    const videoRatioOptions = ['auto', '16:9', '21:9', '9:16', '4:3', '3:4', '1:1'];
-    const selectableRatioValues = type === 'video'
-      ? ratioValues.filter(value => videoRatioOptions.includes(String(value)))
-      : ratioValues;
+    const detailLevel = rawParameter(type, modelId, 'detail_level');
+    const detailLevelValues = Array.isArray(detailLevel?.enum) ? detailLevel.enum : [];
+    const canvasRatioOptions = ['auto', '16:9', '21:9', '9:16', '4:3', '3:4', '1:1'];
+    const selectableRatioValues = ratioValues.filter(value => canvasRatioOptions.includes(String(value)));
     const choose = (key, values, fallback) => values.includes(saved[key]) ? saved[key] : (values.includes(fallback) ? fallback : (values[0] ?? ''));
     const durationParam = parameter(type, modelId, 'duration');
-    const requestedDuration = durationParam?.default;
+    const durationValues = valuesFor(type, modelId, 'duration');
+    const requestedDuration = durationValues.includes(10) ? 10 : durationParam?.default;
     const model = capability(type)?.models?.[modelId];
+    const audioSpec = type === 'video' ? model?.parameters?.audio : null;
+    const audioSupported = audioSpec?.supported === true;
+    const audioDefault = audioSpec?.default ?? capability(type)?.parameters?.audio?.default;
     return {
       model: modelId,
       mode: saved.mode || (type === 'video' ? 'text_to_video' : 'text_to_image'),
       quality: choose('quality', qualityValues, parameter(type, modelId, 'quality')?.default),
       aspectRatio: choose('aspectRatio', selectableRatioValues, parameter(type, modelId, 'aspect_ratio')?.default),
       duration: choose('duration', valuesFor(type, modelId, 'duration'), requestedDuration),
-      audio: typeof saved.audio === 'boolean' ? saved.audio : (rawParameter(type, modelId, 'audio')?.default ?? (rawParameter(type, modelId, 'audio')?.supported !== false)),
+      audio: audioSupported ? (typeof saved.audio === 'boolean' ? saved.audio : (typeof audioDefault === 'boolean' ? audioDefault : true)) : undefined,
       relaxMode: typeof saved.relaxMode === 'boolean' ? saved.relaxMode : false,
       offPeak: typeof saved.offPeak === 'boolean' ? saved.offPeak : false,
       count: countValues.includes(Number(saved.count)) ? Number(saved.count) : 1,
+      detailLevel: detailLevelValues.includes(saved.detailLevel) ? saved.detailLevel : (detailLevelValues.includes(detailLevel?.default) ? detailLevel.default : ''),
     };
   }
 
@@ -290,8 +299,108 @@
     saveSettings();
   }
 
+  function rememberNativeTarget(panel) {
+    const type = panelType(panel);
+    const nodeId = nodeIdFor(panel);
+    if (type && nodeId) state.activeNativeTarget = { type, nodeId: String(nodeId) };
+  }
+
+  function normalizedChoice(value) {
+    return String(value ?? '').trim().toLowerCase().replace(/\s+/g, '');
+  }
+
+  function resolveCliParameterValue(type, modelId, name, selectedValue) {
+    const spec = rawParameter(type, modelId, name);
+    if (!Array.isArray(spec?.enum)) return undefined;
+    const selected = normalizedChoice(selectedValue);
+    let match = spec.enum.find(value => normalizedChoice(value) === selected);
+    // The original canvas ratio control represents the cinematic 21:9 option
+    // with the catalog value 2.35:1. The bundle's own normalization table uses
+    // this exact alias; all other ratios must match the CLI enum literally.
+    if (match === undefined && name === 'aspect_ratio' && selected === '21:9') {
+      match = spec.enum.find(value => normalizedChoice(value) === '2.35:1');
+    }
+    return match;
+  }
+
+  function applyNativeChoice(type, nodeId, action) {
+    const modelMatch = action.match(/^select-(video|image)-model-(.+)$/);
+    if (modelMatch) {
+      const actionType = modelMatch[1];
+      const modelId = modelMatch[2];
+      if (actionType !== type || !capability(type)?.models?.[modelId]) return false;
+      updateSettings(nodeId, { model: modelId });
+      return true;
+    }
+
+    const parameterMatch = action.match(/^select-(video|image)-(resolution|ratio|effort)-(.+)$/);
+    if (!parameterMatch || parameterMatch[1] !== type) return false;
+    const [, actionType, control, selectedValue] = parameterMatch;
+    const modelId = modelFor(type, nodeId);
+    const parameterName = control === 'resolution' ? 'quality' :
+      control === 'ratio' ? 'aspect_ratio' : 'detail_level';
+    const value = resolveCliParameterValue(type, modelId, parameterName, selectedValue);
+    if (value === undefined) return false;
+    updateSettings(nodeId, control === 'resolution' ? { quality: value } :
+      control === 'ratio' ? { aspectRatio: value } : { detailLevel: value });
+    return true;
+  }
+
+  function modelFromNativeLabel(type, label) {
+    const normalized = normalizedChoice(label);
+    if (!normalized) return null;
+    const matches = Object.entries(capability(type)?.models || {}).flatMap(([id, model]) => {
+      const displayName = String(model.display_name || '').replace(/^PixVerse\s+/i, '');
+      const candidates = [id, displayName].map(normalizedChoice).filter(Boolean);
+      const matched = candidates.filter(candidate => normalized.includes(candidate)).sort((a, b) => b.length - a.length)[0];
+      return matched ? [{ id, length: matched.length }] : [];
+    }).sort((a, b) => b.length - a.length);
+    if (!matches.length || (matches[1] && matches[1].length === matches[0].length && matches[1].id !== matches[0].id)) return null;
+    return matches[0].id;
+  }
+
+  function syncNativeSettings(panel, type, nodeId) {
+    const modelTrigger = panel.querySelector(`[data-action="select-${type}-model"]`);
+    const selectedModel = modelTrigger && modelFromNativeLabel(type, modelTrigger.innerText || modelTrigger.textContent);
+    if (selectedModel && selectedModel !== modelFor(type, nodeId)) updateSettings(nodeId, { model: selectedModel });
+
+    const modelId = modelFor(type, nodeId);
+    if (type === 'video') {
+      const ratioTrigger = panel.querySelector('[data-action="open-video-ratio-settings"]');
+      const ratio = ratioTrigger?.querySelector('[data-ratio-icon]')?.getAttribute('data-ratio-icon');
+      if (ratio) {
+        const value = resolveCliParameterValue(type, modelId, 'aspect_ratio', ratio);
+        if (value !== undefined) updateSettings(nodeId, { aspectRatio: value });
+      }
+      const resolutionTrigger = panel.querySelector('[data-action="select-video-resolution"]');
+      const resolutionText = resolutionTrigger?.innerText || resolutionTrigger?.textContent || '';
+      const quality = valuesFor(type, modelId, 'quality').find(value =>
+        normalizedChoice(niceQuality(type, value)) === normalizedChoice(resolutionText) ||
+        normalizedChoice(resolutionText).includes(normalizedChoice(niceQuality(type, value))));
+      if (quality !== undefined) updateSettings(nodeId, { quality });
+      const durationTrigger = panel.querySelector('[data-action="open-video-duration-settings"]');
+      const durationText = durationTrigger?.innerText || durationTrigger?.textContent || '';
+      const durationMatch = durationText.match(/\d+(?:\.\d+)?/);
+      if (durationMatch) {
+        const duration = resolveCliParameterValue(type, modelId, 'duration', durationMatch[0]);
+        if (duration !== undefined) updateSettings(nodeId, { duration });
+      }
+    } else {
+      const sizeTrigger = panel.querySelector('[data-action="open-image-size-settings"]');
+      const sizeText = sizeTrigger?.innerText || sizeTrigger?.textContent || sizeTrigger?.getAttribute('aria-label') || '';
+      const pieces = sizeText.split(/[·•]/).map(value => value.trim()).filter(Boolean);
+      const ratioValue = pieces.map(piece => resolveCliParameterValue(type, modelId, 'aspect_ratio', piece))
+        .find(value => value !== undefined);
+      const quality = valuesFor(type, modelId, 'quality').find(value =>
+        pieces.some(piece => normalizedChoice(piece) === normalizedChoice(niceQuality(type, value))));
+      if (ratioValue !== undefined) updateSettings(nodeId, { aspectRatio: ratioValue });
+      if (quality !== undefined) updateSettings(nodeId, { quality });
+    }
+    return { modelTriggerFound: Boolean(modelTrigger), modelResolved: Boolean(selectedModel) };
+  }
+
   function generationCostKey(type, settings, mode) {
-    return [type, settings.model, settings.aspectRatio, settings.quality, settings.duration,
+    return [type, settings.model, settings.aspectRatio, settings.quality, settings.duration, settings.detailLevel,
       settings.audio, settings.relaxMode, settings.offPeak, settings.count, mode].map(value => String(value ?? '')).join('|');
   }
 
@@ -326,6 +435,7 @@
       String(actual.quality ?? '') === String(settings.quality ?? '') &&
       String(actual.aspectRatio ?? '') === String(settings.aspectRatio ?? '') &&
       String(actual.duration ?? '') === String(settings.duration ?? '') &&
+      String(actual.detailLevel ?? '') === String(settings.detailLevel ?? '') &&
       actual.audio === settings.audio && actual.relaxMode === settings.relaxMode &&
       actual.offPeak === settings.offPeak && String(actual.count ?? 1) === String(settings.count ?? 1) && actual.mode === mode);
   }
@@ -335,6 +445,8 @@
     if (!credit) return;
     const settings = settingsFor(type, nodeId);
     const mode = estimatedMode(type, nodeId);
+    const model = capability(type)?.models?.[settings.model];
+    const relaxIsFree = settings.relaxMode && model?.relax_mode_zero_credit === true;
     const estimate = estimateCredits(type, settings, mode);
     const result = state.results[nodeId];
     const actualApplies = Number.isFinite(result?.costCredits) && generationSettingsMatch(result, type, settings, mode);
@@ -350,47 +462,74 @@
     if (valueNode) valueNode.textContent = display;
     credit.title = actualApplies
       ? `PixVerse account usage 实测消耗 ${result.costCredits} 积分。`
+      : relaxIsFree
+        ? '当前模型的 Relax 模式标记为零积分；最终以 PixVerse account usage 实际记录为准。'
       : estimate == null
         ? '没有找到这组模型与参数的 account usage 记录；完成生成后显示实际消耗。'
         : `依据同一模型与参数组合的历史 account usage 记录预估 ${estimate} 积分；最终以本次实际记录为准。`;
     credit.setAttribute('aria-label', actualApplies
       ? `PixVerse API 实际消耗 ${result.costCredits} 积分`
+      : relaxIsFree
+        ? 'PixVerse Relax 模式预估 0 积分'
       : (estimate == null ? 'PixVerse API 预估积分 —' : `根据历史使用记录估算 ${estimate} 积分`));
   }
 
   function cleanHost(button) {
-    return button.closest('[data-generation-toolbar-dropdown-trigger="true"]') || button;
+    return button?.closest?.('[data-generation-toolbar-dropdown-trigger="true"]') || button;
   }
 
-  function hideOriginalPixVerseControls(panel) {
-    const actions = new Set([
-      'select-image-model',
-      'open-image-size-settings',
-      'select-video-model',
-      'open-video-ratio-settings',
-      'select-video-resolution',
-      'open-video-duration-settings',
-    ]);
+  function hideOriginalPixVerseControls(panel, type) {
+    const actions = type === 'image'
+      ? new Set(['select-image-model', 'open-image-size-settings', 'select-image-resolution', 'select-image-ratio-', 'select-image-effort-'])
+      : new Set(['select-video-model', 'open-video-ratio-settings', 'select-video-resolution', 'open-video-duration-settings', 'select-video-reference-mode', 'select-video-camera-motion']);
     for (const button of panel.querySelectorAll('button[data-action]')) {
-      if (!actions.has(button.getAttribute('data-action'))) continue;
-      cleanHost(button).classList.add('xyq-pv-native-hidden');
+      const action = button.getAttribute('data-action') || '';
+      if (actions.has(action) || (type === 'image' && action.startsWith('select-image-') && /model|ratio|resolution|effort/.test(action))) {
+        cleanHost(button)?.classList.add('xyq-pv-native-hidden');
+      }
     }
-    // A few bundle revisions render the native model label in its toolbar
-    // item without the expected data-action on the button. Hide that stable
-    // item slot as well so only the CLI-backed model picker remains.
-    const nativeModelItem = panel.querySelector('[data-generation-toolbar-item-id="model"]');
-    if (nativeModelItem) nativeModelItem.classList.add('xyq-pv-native-hidden');
-    const styleItem = panel.querySelector('[data-generation-toolbar-item-id="novel-style"]');
-    if (styleItem) styleItem.classList.add('xyq-pv-native-hidden');
-    for (const action of ['select-video-reference-mode', 'select-video-camera-motion']) {
-      const native = panel.querySelector(`button[data-action="${action}"]`);
-      if (native) cleanHost(native).classList.add('xyq-pv-native-hidden');
+    const itemIds = type === 'image'
+      ? ['model', 'image-size', 'novel-style', 'more', 'prompt-presets']
+      : ['model', 'video-ratio', 'video-resolution', 'video-duration', 'video-reference-mode', 'camera-motion', 'audio', 'novel-style', 'more', 'prompt-presets'];
+    for (const itemId of itemIds) {
+      panel.querySelectorAll(`[data-generation-toolbar-item-id="${itemId}"]`).forEach(item => item.classList.add('xyq-pv-native-hidden'));
     }
-    // The CLI toolbar provides the single overflow menu with the original
-    // style/reference/camera actions. The native overflow trigger would show
-    // a second ellipsis beside it, so hide only that trigger inside this panel.
-    const nativeOverflow = panel.querySelector('button[data-action="generation-toolbar-more"]');
-    if (nativeOverflow) cleanHost(nativeOverflow).classList.add('xyq-pv-native-hidden');
+    // Bundle revisions vary the item ID for audio and the overflow trigger.
+    // Match only their visible labels inside this toolbar, keeping upload and
+    // mention controls untouched.
+    const toolbar = panel.querySelector('.xyq-canvas-generation-toolbar');
+    for (const button of toolbar?.querySelectorAll('button,[role="button"]') || []) {
+      // The inline audio switch uses the same accessible label as the native
+      // audio control. Never classify injected PixVerse controls as originals;
+      // also clear the stale class left by older render passes.
+      if (button.closest('.xyq-pixverse-inline-controls')) {
+        button.classList.remove('xyq-pv-native-hidden');
+        continue;
+      }
+      if (button.classList.contains('xyq-pv-trigger')) continue;
+      const text = String(button.innerText || button.textContent || '').replace(/\s+/g, '').trim();
+      const aria = `${button.getAttribute('aria-label') || ''} ${button.getAttribute('title') || ''}`;
+      if ((type === 'video' && /生成音频|音频/.test(text + aria)) || /更多/.test(aria) || /^(更多|…|\.\.\.)$/.test(text)) {
+        cleanHost(button)?.classList.add('xyq-pv-native-hidden');
+      }
+    }
+    if (type === 'image') {
+      // Some bundle revisions render prompt presets outside the toolbar item
+      // wrapper, so the item-id selector above does not hide its standalone
+      // book button. The style action is re-homed in the overflow menu below.
+      const promptPresetButtons = new Set(panel.querySelectorAll('button,[role="button"]'));
+      // The native preset popover is rendered through a portal in some builds.
+      // Its stable data-action prefix comes from the bundle's dataActionPrefix.
+      for (const button of document.querySelectorAll('[data-action="image-prompt-presets-open"],[data-action="prompt-presets-open"]')) {
+        promptPresetButtons.add(button);
+      }
+      for (const button of promptPresetButtons) {
+        const label = `${button.innerText || button.textContent || ''} ${button.getAttribute('aria-label') || ''} ${button.getAttribute('title') || ''}`;
+        if (/预设提示词|提示词预设/.test(label) || /prompt-presets-open$/.test(button.getAttribute('data-action') || '')) {
+          cleanHost(button)?.classList.add('xyq-pv-native-hidden');
+        }
+      }
+    }
   }
 
   function ensurePopoverRoot() {
@@ -490,6 +629,11 @@
     return String(value || '').toUpperCase();
   }
 
+  function niceImageDetail(value) {
+    const labels = { low: '轻度', minimal: '轻度', medium: '中等', high: '高', xhigh: '极高', max: '最高' };
+    return labels[String(value || '').toLowerCase()] || String(value || '');
+  }
+
   function ratioIcon(value) {
     // These seven paths are copied from the original ratio icon exports in
     // assets/static/js/async/82112.e673d87d13.js. Unknown ratios intentionally
@@ -587,11 +731,10 @@
   function orderedRatios(type, values) {
     const order = ['auto', '16:9', '21:9', '9:16', '4:3', '3:4', '1:1'];
     const listed = values.map(String);
+    // Both node types keep the canvas-native ratio set and order. Extra CLI
+    // ratios stay unavailable until the reference artwork explicitly supports them.
     const known = order.filter(value => listed.includes(value));
-    // Video exposes only the seven native canvas ratio choices. Extra CLI
-    // ratios (currently 3:2 and 2:3) stay unavailable until native artwork is
-    // supplied; they are never silently mapped to another ratio.
-    return type === 'video' ? order : [...known, ...listed.filter(value => !order.includes(value))];
+    return type === 'video' ? order : known;
   }
 
   function commitSetting(panel, nodeId, changes) {
@@ -603,19 +746,8 @@
   function videoSettingsPopover(trigger, nodeId, panel) {
     const settings = settingsFor('video', nodeId);
     const popover = makePopover('', trigger, 'xyq-pv-video-settings-popover');
-    const quality = rawParameter('video', settings.model, 'quality');
-    const qualityGrid = settingSection(popover, '分辨率', 'xyq-pv-video-quality-grid');
-    if (quality?.supported === false || !valuesFor('video', settings.model, 'quality').length) {
-      settingOption(qualityGrid, '默认', true, true, () => {});
-    } else {
-      for (const value of valuesFor('video', settings.model, 'quality')) {
-        settingOption(qualityGrid, niceQuality('video', value), String(value) === String(settings.quality), false,
-          () => commitSetting(panel, nodeId, { quality: value }));
-      }
-    }
-
     const ratio = rawParameter('video', settings.model, 'aspect_ratio');
-    const ratioGrid = settingSection(popover, '宽高比', 'xyq-pv-video-ratio-grid');
+    const ratioGrid = settingSection(popover, '比例', 'xyq-pv-video-ratio-grid');
     if (ratio?.supported === false || !valuesFor('video', settings.model, 'aspect_ratio').length) {
       settingOption(ratioGrid, '默认', true, true, () => {});
     } else {
@@ -629,8 +761,21 @@
       }
     }
 
-    const durationValues = valuesFor('video', settings.model, 'duration').map(Number).filter(Number.isFinite);
-    const durationSection = settingSection(popover, '时长', 'xyq-pv-video-duration-grid');
+    const quality = rawParameter('video', settings.model, 'quality');
+    const qualityGrid = settingSection(popover, '清晰度', 'xyq-pv-video-quality-grid');
+    if (quality?.supported === false || !valuesFor('video', settings.model, 'quality').length) {
+      settingOption(qualityGrid, '默认', true, true, () => {});
+    } else {
+      for (const value of valuesFor('video', settings.model, 'quality')) {
+        settingOption(qualityGrid, niceQuality('video', value), String(value) === String(settings.quality), false,
+          () => commitSetting(panel, nodeId, { quality: value }));
+      }
+    }
+
+    const supportedDurations = valuesFor('video', settings.model, 'duration').map(Number).filter(Number.isFinite);
+    const requestedDurations = supportedDurations.filter(value => value === 5 || value === 10);
+    const durationValues = requestedDurations.length ? requestedDurations : supportedDurations;
+    const durationSection = settingSection(popover, '视频时长', 'xyq-pv-video-duration-grid');
     if (durationValues.length) {
       const slider = document.createElement('input');
       slider.type = 'range';
@@ -659,7 +804,7 @@
         slider.setAttribute('aria-valuetext', `${durationValues[index]} 秒`);
         durationInput.value = String(durationValues[index]);
         const triggerLabel = panel.querySelector('.xyq-pv-trigger-video-settings .xyq-pv-trigger-label');
-        if (triggerLabel) triggerLabel.textContent = `${niceRatio(settings.aspectRatio)} · ${niceQuality('video', settings.quality)} · ${durationValues[index]}s`;
+        if (triggerLabel) triggerLabel.textContent = `${String(settings.aspectRatio)} · ${niceQuality('video', settings.quality)} · ${durationValues[index]}s`;
         updateSettings(nodeId, { duration: durationValues[index] });
         syncNativeCost(panel, 'video', nodeId);
       };
@@ -676,14 +821,6 @@
       paintDuration(currentIndex);
     }
 
-    const countValues = generationCountValues('video', settings.model);
-    const countGrid = settingSection(popover, '创建数量', 'xyq-pv-count-options');
-    for (const value of [1, 2, 3, 4]) {
-      const supported = countValues.includes(value);
-      const option = settingOption(countGrid, String(value), value === Number(settings.count), !supported,
-        () => commitSetting(panel, nodeId, { count: value }));
-      option.classList.toggle('is-unavailable', !supported);
-    }
     placePopover(popover, trigger);
   }
 
@@ -701,14 +838,15 @@
       }
     }
 
-    const model = capability('image')?.models?.[settings.model] || {};
-    const effort = rawParameter('image', settings.model, 'effort');
-    if (effort?.supported !== false && Array.isArray(effort?.enum) && effort.enum.length) {
-      const effortTitle = model.catalog?.settingDisplay?.effort?.title || model.settingDisplay?.effort?.title || '生成强度';
-      const effortGrid = settingSection(popover, effortTitle, 'xyq-pv-image-quality-grid');
-      const current = state.settings[nodeId]?.effort ?? effort.default ?? effort.enum[0];
-      for (const value of effort.enum) settingOption(effortGrid, String(value), String(value) === String(current), false,
-        () => commitSetting(panel, nodeId, { effort: value }));
+    const detail = rawParameter('image', settings.model, 'detail_level');
+    const detailValues = parameter('image', settings.model, 'detail_level')?.enum;
+    const detailGrid = settingSection(popover, '生成强度', 'xyq-pv-image-detail-grid');
+    if (Array.isArray(detailValues) && detailValues.length) {
+      for (const value of detailValues) settingOption(detailGrid, niceImageDetail(value), String(value) === String(settings.detailLevel), false,
+        () => commitSetting(panel, nodeId, { detailLevel: value }));
+    } else {
+      const unsupported = settingOption(detailGrid, '暂不支持', false, true, () => {});
+      unsupported.title = detail?.supported === false ? '当前模型 capabilities 标记 detail_level 不支持' : '当前模型未声明 detail_level';
     }
 
     const ratio = rawParameter('image', settings.model, 'aspect_ratio');
@@ -719,6 +857,15 @@
       () => commitSetting(panel, nodeId, { aspectRatio: value }), ratioIcon(value));
     if (ratio?.supported === false || !ratios.length) {
       settingOption(ratioGrid, '默认', true, true, () => {});
+    }
+
+    const countValues = generationCountValues('image', settings.model);
+    const countGrid = settingSection(popover, '创建数量', 'xyq-pv-count-options');
+    for (const value of [1, 2, 3, 4]) {
+      const supported = countValues.includes(value);
+      const option = settingOption(countGrid, String(value), value === Number(settings.count), !supported,
+        () => commitSetting(panel, nodeId, { count: value }));
+      option.classList.toggle('is-unavailable', !supported);
     }
     placePopover(popover, trigger);
   }
@@ -808,20 +955,24 @@
         group.className = 'xyq-pv-popover-group';
         group.textContent = '生成数量';
         popover.append(group);
-        for (const value of countValues) addChoice(popover, `×${value}`, String(value) === String(settings.count), () => {
+        for (const value of countValues) addChoice(popover, String(value), String(value) === String(settings.count), () => {
           updateSettings(nodeId, { count: value });
           closePopover();
           renderPanel(panel);
         });
       }
-      appendRelaxToggle(popover, nodeId, settings, panel);
     }
     placePopover(popover, trigger);
   }
 
   function generationCountValues(type, modelId) {
-    const listed = valuesFor(type, modelId, 'count').map(Number).filter(value => Number.isInteger(value) && value > 0);
-    return listed.length ? listed : [1, 2, 3, 4];
+    const count = parameter(type, modelId, 'count');
+    const listed = Array.isArray(count?.enum) ? count.enum.map(Number).filter(value => Number.isInteger(value) && value > 0) : [];
+    if (listed.length) return listed;
+    const min = Number.isInteger(Number(count?.min)) && Number(count.min) > 0 ? Number(count.min) : 1;
+    const max = Number(count?.max);
+    if (Number.isInteger(max) && max >= min) return Array.from({ length: max - min + 1 }, (_, index) => min + index);
+    return [1];
   }
 
   function appendRelaxToggle(container, nodeId, settings, panel) {
@@ -846,7 +997,7 @@
     const values = generationCountValues(type, settings.model);
     if (values.length < 2) return;
     const popover = makePopover('生成数量', trigger, 'xyq-pv-parameter-popover');
-    for (const value of values) addChoice(popover, `×${value}`, String(value) === String(settings.count), () => {
+    for (const value of values) addChoice(popover, String(value), String(value) === String(settings.count), () => {
       updateSettings(nodeId, { count: value });
       closePopover();
       renderPanel(panel);
@@ -943,18 +1094,28 @@
   }
 
   function makeInlineSwitch(label, checked, disabled, title, onChange) {
-    const row = document.createElement('label');
-    row.className = 'xyq-pv-inline-switch' + (disabled ? ' is-disabled' : '');
+    const row = document.createElement('div');
+    row.className = 'xyq-pv-audio-pill' + (disabled ? ' is-disabled' : '');
     row.title = title || label;
     const text = document.createElement('span');
     text.textContent = label;
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.checked = Boolean(checked);
-    input.disabled = Boolean(disabled);
-    input.setAttribute('aria-label', label);
-    row.append(text, input);
-    input.addEventListener('change', () => onChange(input.checked));
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'xyq-pv-switch-control';
+    toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-label', label);
+    toggle.setAttribute('aria-checked', String(Boolean(checked)));
+    toggle.disabled = Boolean(disabled);
+    toggle.addEventListener('click', event => {
+      event.stopPropagation();
+      if (toggle.disabled) return;
+      toggle.setAttribute('aria-checked', String(toggle.getAttribute('aria-checked') !== 'true'));
+      onChange(toggle.getAttribute('aria-checked') === 'true');
+    });
+    row.addEventListener('click', event => {
+      if (event.target !== toggle && !toggle.disabled) toggle.click();
+    });
+    row.append(text, toggle);
     return row;
   }
 
@@ -971,7 +1132,6 @@
     const popover = makePopover('更多', trigger, 'xyq-pv-more-popover');
     const entries = [
       ['风格', nativeStyleButton(panel)],
-      ['参考模式', nativeAction(panel, 'select-video-reference-mode')],
       ['运镜', nativeAction(panel, 'select-video-camera-motion')],
     ];
     for (const [label, target] of entries) {
@@ -1000,7 +1160,53 @@
       row.addEventListener('click', () => { closePopover(); target.click(); });
       popover.append(row);
     }
+    const type = panelType(panel);
+    const nodeId = nodeIdFor(panel);
+    if (type === 'video' && nodeId) {
+      const settings = settingsFor(type, nodeId);
+      const spec = rawParameter(type, settings.model, 'off_peak');
+      const supported = spec?.supported === true;
+      const row = document.createElement('label');
+      row.className = 'xyq-pv-more-toggle xyq-pv-inline-switch' + (supported ? '' : ' is-disabled');
+      row.title = supported ? '错峰模式' : '当前模型暂不支持错峰模式';
+      const label = document.createElement('span');
+      label.textContent = '错峰模式';
+      const note = document.createElement('span');
+      note.className = 'xyq-pv-more-toggle-note';
+      note.textContent = supported ? '' : '暂不支持';
+      const toggle = document.createElement('input');
+      toggle.type = 'checkbox';
+      toggle.checked = Boolean(settings.offPeak);
+      toggle.disabled = !supported;
+      toggle.setAttribute('aria-label', supported ? '错峰模式' : '错峰模式，暂不支持');
+      row.append(label, note, toggle);
+      toggle.addEventListener('change', () => {
+        updateSettings(nodeId, { offPeak: toggle.checked });
+        closePopover();
+        renderPanel(panel);
+      });
+      popover.append(row);
+    }
     placePopover(popover, trigger);
+  }
+
+  function referenceModeTrigger(panel) {
+    const host = panel.querySelector('[data-action="select-video-reference-mode"]')
+      || panel.querySelector('[data-generation-toolbar-item-id="video-reference-mode"]');
+    const target = host?.matches?.('button,[role="button"]')
+      ? host
+      : host?.querySelector?.('button,[role="button"]') || host;
+    if (!target) return null;
+    const current = String(target.innerText || target.textContent || '').replace(/\s+/g, ' ').trim();
+    const trigger = makeTrigger('', current || '全参考', 'reference-mode', '参考模式');
+    const icon = target.querySelector('svg');
+    if (icon) {
+      const clone = icon.cloneNode(true);
+      clone.setAttribute('aria-hidden', 'true');
+      trigger.insertBefore(clone, trigger.firstChild);
+    }
+    trigger.addEventListener('click', () => target.click());
+    return trigger;
   }
 
   function makeInlineControls(panel, type, nodeId, toolbar) {
@@ -1024,31 +1230,28 @@
 
     if (type === 'image') {
       const plainRatio = settings.aspectRatio === 'auto' ? '自动' : String(settings.aspectRatio || '');
-      const value = plainRatio + ' · ' + niceQuality(type, settings.quality);
+      const detailValues = valuesFor('image', settings.model, 'detail_level');
+      const value = [plainRatio, niceQuality(type, settings.quality), detailValues.length ? niceImageDetail(settings.detailLevel) : '', `${settings.count}张`].filter(Boolean).join(' · ');
       const sizeButton = makeTrigger('', value, 'image-size', '画幅与分辨率');
       sizeButton.insertBefore(ratioIcon(settings.aspectRatio), sizeButton.firstChild);
-      sizeButton.style.minWidth = '118px';
       sizeButton.addEventListener('click', () => imageSettingsPopover(sizeButton, nodeId, panel));
       controls.append(sizeButton);
-
-      const countValues = generationCountValues(type, settings.model);
-      const countButton = makeTrigger('', `×${settings.count}`, 'count', '生成数量');
-      countButton.disabled = countValues.length < 2;
-      countButton.addEventListener('click', () => countPopover(countButton, type, nodeId, panel));
-      controls.append(countButton);
 
       controls.append(makeInlineSwitch('休闲模式', settings.relaxMode, false, '休闲模式', enabled => {
         updateSettings(nodeId, { relaxMode: enabled });
         renderPanel(panel);
       }));
     } else {
-      const parameterButton = makeTrigger('', `${niceRatio(settings.aspectRatio)} · ${niceQuality(type, settings.quality)} · ${settings.duration}s`, 'video-settings', '生成参数');
+      const parameterButton = makeTrigger('', `${String(settings.aspectRatio)} · ${niceQuality(type, settings.quality)} · ${settings.duration}s`, 'video-settings', '生成参数');
       parameterButton.insertBefore(ratioIcon(settings.aspectRatio), parameterButton.firstChild);
       parameterButton.addEventListener('click', () => videoSettingsPopover(parameterButton, nodeId, panel));
       controls.append(parameterButton);
 
+      const referenceButton = referenceModeTrigger(panel);
+      if (referenceButton) controls.append(referenceButton);
+
       const audioSpec = rawParameter(type, settings.model, 'audio');
-      controls.append(makeInlineSwitch('音频', settings.audio, audioSpec?.supported === false,
+      controls.append(makeInlineSwitch('生成音频', settings.audio, audioSpec?.supported === false,
         audioSpec?.supported === false ? '当前模型暂不支持音频' : '生成音频', enabled => {
           updateSettings(nodeId, { audio: enabled });
           renderPanel(panel);
@@ -1057,14 +1260,6 @@
         updateSettings(nodeId, { relaxMode: enabled });
         renderPanel(panel);
       }));
-
-      const offPeakSpec = rawParameter(type, settings.model, 'off_peak');
-      controls.append(makeInlineSwitch(offPeakSpec?.supported === true ? '错峰模式' : '错峰模式 · 暂不支持',
-        settings.offPeak, offPeakSpec?.supported !== true,
-        offPeakSpec?.supported === true ? '错峰模式' : '当前模型暂不支持错峰模式', enabled => {
-          updateSettings(nodeId, { offPeak: enabled });
-          renderPanel(panel);
-        }));
 
     }
 
@@ -1082,11 +1277,13 @@
     const toolbar = panel.querySelector('.xyq-canvas-generation-toolbar');
     if (!type || !nodeId || !toolbar) return;
     keepPromptPanelInsideCanvas(panel, nodeId);
-    hideOriginalPixVerseControls(panel);
+    hideOriginalPixVerseControls(panel, type);
+    syncNativeCost(panel, type, nodeId);
     let controls = toolbar.querySelector('.xyq-pixverse-inline-controls');
     const settings = settingsFor(type, nodeId);
-    const signature = [type, nodeId, settings.model, settings.aspectRatio, settings.quality, settings.duration, settings.audio, settings.relaxMode, settings.offPeak, settings.count, state.hiddenModelIds.join(','), state.capabilities?.fetchedAt || ''].join('|');
-    syncNativeCost(panel, type, nodeId);
+    const signature = [type, nodeId, settings.model, settings.aspectRatio, settings.quality, settings.duration, settings.detailLevel,
+      settings.audio, settings.relaxMode, settings.offPeak, settings.count, state.hiddenModelIds.join(','),
+      state.capabilities?.video?.fetchedAt || '', state.capabilities?.image?.fetchedAt || ''].join('|');
     if (controls?.dataset.signature === signature) {
       keepSubmitActionsVisible(panel);
       return;
@@ -1094,17 +1291,14 @@
     controls?.remove();
     controls = makeInlineControls(panel, type, nodeId, toolbar);
     controls.dataset.signature = signature;
-    // Match the original GenerationFooterToolbar item order. Its CSS module
-    // hashes leading/visibleRow, so anchor on stable IDs instead of appending
-    // to the toolbar root after its credit and submit actions.
     const mentionItem = toolbar.querySelector('[data-generation-toolbar-item-id="mention"]');
-    const anchorItem = mentionItem;
-    if (anchorItem?.parentElement) anchorItem.insertAdjacentElement('afterend', controls);
+    if (mentionItem?.parentElement) mentionItem.insertAdjacentElement('afterend', controls);
     else {
       const modelItem = toolbar.querySelector('[data-generation-toolbar-item-id="model"]');
       if (modelItem?.parentElement) modelItem.insertAdjacentElement('beforebegin', controls);
       else toolbar.prepend(controls);
     }
+    updateSubmitStates();
     keepSubmitActionsVisible(panel);
   }
 
@@ -1175,32 +1369,100 @@
     // React Flow updates the selected node and swaps the floating generation
     // panel after pointer handling. Rescan after that render so the toolbar
     // follows the newly selected node, including video <-> image switches.
-    requestAnimationFrame(() => requestAnimationFrame(queueScan));
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      queueScan();
+      setTimeout(() => logNodeSelectionDiagnostic('settled', target, { eventType: String(event.type || '').slice(0, 16) }), 120);
+    }));
+  }
+
+  function nodeKindForSelection(node) {
+    const identity = `${node?.getAttribute('data-type') || ''} ${String(node?.className || '')} ${node?.querySelector('[data-xyq-node-type]')?.getAttribute('data-xyq-node-type') || ''}`.toLowerCase();
+    if (identity.includes('video')) return 'video';
+    if (identity.includes('image') || identity.includes('picture')) return 'image';
+    return null;
+  }
+
+  function logNodeSelectionDiagnostic(phase, target, extra = {}) {
+    if (!window.electronAPI?.diagnosticsEnabled) return;
+    const node = target?.closest?.('.react-flow__node[data-id]');
+    if (!node) return;
+    const ignoredTarget = Boolean(target.closest('[data-canvas-interaction-ignore="true"],[data-canvas-toolbar],.react-flow__controls,.react-flow__minimap,button,input,textarea,select,option,a[href],[role="button"],[contenteditable="true"]'));
+    const targetId = node.dataset.id;
+    const selectedNodes = [...document.querySelectorAll('.react-flow__node[data-id]')]
+      .filter(item => item.classList.contains('selected') || item.getAttribute('aria-selected') === 'true');
+    const selectedKinds = selectedNodes.map(nodeKindForSelection);
+    const panels = [...document.querySelectorAll(PANEL_SELECTOR)].map(panel => {
+      const rect = panel.getBoundingClientRect();
+      const style = getComputedStyle(panel);
+      return {
+        type: panelType(panel),
+        visible: rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0' && panel.getAttribute('aria-hidden') !== 'true',
+        matchesTarget: panel.getAttribute('data-node-id') === targetId,
+      };
+    });
+    const visiblePanels = panels.filter(panel => panel.visible);
+    const active = state.activePromptNode;
+    console.info('[XYQ_NODE_SELECTION_DIAG]' + JSON.stringify({
+      phase: String(phase || '').slice(0, 16),
+      targetType: nodeKindForSelection(node),
+      targetTag: String(target.tagName || '').toLowerCase(),
+      canvasInteractionIgnored: ignoredTarget,
+      interactionIgnoreMarker: Boolean(target.closest('[data-canvas-interaction-ignore="true"]')),
+      insideControl: Boolean(target.closest('button,input,textarea,select,option,a[href],[role="button"],[contenteditable="true"]')),
+      ...extra,
+      selectedCount: selectedNodes.length,
+      selectedVideo: selectedKinds.includes('video'),
+      selectedImage: selectedKinds.includes('image'),
+      activePromptType: active?.type || null,
+      activePromptMatchesTarget: Boolean(active && active.id === targetId),
+      panelCount: panels.length,
+      visiblePanelType: visiblePanels[0]?.type || null,
+      visiblePanelMatchesTarget: visiblePanels[0]?.matchesTarget ?? null,
+    }));
+  }
+
+  function allowNodeTitleSelection(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    const title = target?.closest('[data-xyq-canvas-node-title="true"]');
+    if (!title || target.closest('input,textarea,[contenteditable="true"]')) return;
+    const node = title.closest('.react-flow__node[data-id]');
+    const surface = node?.querySelector('[data-xyq-node-id][data-xyq-node-type]');
+    if (!surface) return;
+    const identity = `${node.getAttribute('data-type') || ''} ${surface.getAttribute('data-xyq-node-type') || ''} ${String(node.className || '')}`.toLowerCase();
+    if (!identity.includes('video') && !identity.includes('image') && !identity.includes('picture')) return;
+    // The canvas intentionally defers selection for clicks on node titles.
+    // Remove that marker only while React Flow handles this pointerdown so a
+    // normal title click selects the node and opens its native generation UI.
+    const deferred = target.closest('[data-canvas-defer-node-selection="true"]') ||
+      title.closest('[data-canvas-defer-node-selection="true"]');
+    if (!deferred) {
+      logNodeSelectionDiagnostic('pointerdown', target, { deferFound: false, deferRemoved: false });
+      return;
+    }
+    const value = deferred.getAttribute('data-canvas-defer-node-selection');
+    deferred.removeAttribute('data-canvas-defer-node-selection');
+    logNodeSelectionDiagnostic('pointerdown', target, {
+      deferFound: true,
+      deferRemoved: !deferred.hasAttribute('data-canvas-defer-node-selection'),
+      deferredWasOnTitle: deferred === title,
+    });
+    queueMicrotask(() => {
+      if (deferred.isConnected) deferred.setAttribute('data-canvas-defer-node-selection', value || 'true');
+    });
   }
 
   function openPromptFromNodeTitle(event) {
     const target = event.target instanceof Element ? event.target : null;
-    const title = target?.closest('[data-xyq-node-title-editable="true"]');
+    const title = target?.closest('[data-xyq-canvas-node-title="true"]');
     if (!title || target.closest('input,textarea,[contenteditable="true"]')) return;
     const node = title.closest('.react-flow__node[data-id]');
     const surface = node?.querySelector('[data-xyq-node-id][data-xyq-node-type]');
-    if (!surface || surface.querySelector('img,video')) return;
+    if (!surface) return;
     const identity = `${node.getAttribute('data-type') || ''} ${surface.getAttribute('data-xyq-node-type') || ''} ${String(node.className || '')}`.toLowerCase();
     if (!identity.includes('video') && !identity.includes('image') && !identity.includes('picture')) return;
-    const nodeId = node.dataset.id;
     const type = identity.includes('video') ? 'video' : 'image';
-    state.activePromptNode = { id: nodeId, type };
-
-    // The native node title selects the node but does not open its generation panel.
-    // React Flow can replace the node while applying selection, so resolve the
-    // native surface again after that render instead of clicking a stale node.
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      const currentNode = [...document.querySelectorAll('.react-flow__node[data-id]')]
-        .find(candidate => candidate.dataset.id === nodeId);
-      const currentSurface = currentNode?.querySelector('[data-xyq-node-id][data-xyq-node-type]');
-      if (currentSurface && !currentSurface.querySelector('img,video')) currentSurface.click();
-      queueScan();
-    }));
+    state.activePromptNode = { id: node.dataset.id, type };
+    requestAnimationFrame(() => requestAnimationFrame(queueScan));
   }
 
   function selectionSnapshot() {
@@ -1521,9 +1783,10 @@
       const relaxFreeModels = new Set(['gemini-3.1-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-nano-banana-2.1']);
       for (const [id, model] of Object.entries(state.capabilities.video.models)) {
         model.iconUrl = '';
-        // User-confirmed test/account rule: Wan 3.0 in Relax mode is zero-credit.
-        model.relax_mode_zero_credit = id === 'wan-3.0';
-        model.relax_mode_credit_cost = model.relax_mode_zero_credit ? 0 : null;
+        // Do not infer zero-credit eligibility for video models from a prior
+        // test preference. Keep their Relax pricing unknown until verified.
+        delete model.relax_mode_zero_credit;
+        delete model.relax_mode_credit_cost;
       }
       for (const [id, model] of Object.entries(state.capabilities.image.models)) {
         model.iconUrl = '';
@@ -1584,6 +1847,7 @@
         model: settings.model,
         prompt,
         quality: settings.quality || undefined,
+        detailLevel: type === 'image' && settings.detailLevel ? settings.detailLevel : undefined,
         aspect: mode === 'transition' ? undefined : (settings.aspectRatio || undefined),
         duration: settings.duration || undefined,
         refPaths: selected.refs.map(ref => ref.value),
@@ -1612,6 +1876,7 @@
           type,
           model: settings.model,
           quality: settings.quality,
+          detailLevel: settings.detailLevel,
           aspectRatio: settings.aspectRatio,
           duration: settings.duration,
           audio: settings.audio,
@@ -1945,8 +2210,19 @@
     }
 
     if (forceRefresh || !state.accountInfo || !state.accountCheckedAt) {
-      const result = await api?.pixverseAccountInfo?.();
-      state.accountInfo = result || { ok: false, error: 'PixVerse CLI 账户查询 IPC 不可用' };
+      let timeoutId;
+      try {
+        const request = Promise.resolve().then(() => api?.pixverseAccountInfo?.());
+        const timeout = new Promise(resolve => {
+          timeoutId = setTimeout(() => resolve({ ok: false, error: 'PixVerse CLI 账户查询超时' }), 35_000);
+        });
+        const result = await Promise.race([request, timeout]);
+        state.accountInfo = result || { ok: false, error: 'PixVerse CLI 账户查询 IPC 不可用' };
+      } catch (_) {
+        state.accountInfo = { ok: false, error: 'PixVerse CLI 账户查询失败，请重试。' };
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+      }
       state.accountCheckedAt = new Date();
       if (state.accountInfo.ok) {
         state.balance = state.accountInfo.balance;
@@ -2435,6 +2711,26 @@
   document.addEventListener('click', event => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
+    const panel = target.closest(PANEL_SELECTOR);
+    if (panel) rememberNativeTarget(panel);
+    const nativeActionElement = target.closest('[data-action]');
+    const nativeAction = nativeActionElement?.getAttribute('data-action') || '';
+    const nativeTriggerActions = new Set([
+      'select-image-model', 'select-video-model', 'open-image-size-settings',
+      'open-video-ratio-settings', 'select-video-resolution', 'open-video-duration-settings',
+    ]);
+    if (panel && nativeTriggerActions.has(nativeAction)) rememberNativeTarget(panel);
+    const activeNative = state.activeNativeTarget;
+    if (activeNative && /^(select-(?:video|image)-(?:model|resolution|ratio|effort)-)/.test(nativeAction)) {
+      applyNativeChoice(activeNative.type, activeNative.nodeId, nativeAction);
+    }
+    const audioSwitch = target.closest('[role="switch"],[role="checkbox"],input[type="checkbox"]');
+    if (audioSwitch && audioSwitch.closest('[aria-label*="生成音频"]') && activeNative?.type === 'video') {
+      requestAnimationFrame(() => {
+        const checked = audioSwitch.matches('input') ? audioSwitch.checked : audioSwitch.getAttribute('aria-checked') === 'true';
+        updateSettings(activeNative.nodeId, { audio: Boolean(checked) });
+      });
+    }
     const pin = target.closest('.xyq-pv-result-pin');
     if (pin) {
       event.preventDefault();
@@ -2456,6 +2752,18 @@
     if (!target.closest('#xyq-pixverse-popover-root')) closePopover();
   }, true);
 
+  document.addEventListener('input', event => {
+    const target = event.target instanceof Element ? event.target : null;
+    const activeNative = state.activeNativeTarget;
+    if (!target || activeNative?.type !== 'video') return;
+    const isDurationInput = target.matches('input[type="number"]') &&
+      (target.getAttribute('aria-label') || '').includes('视频时长');
+    if (!isDurationInput) return;
+    const modelId = modelFor('video', activeNative.nodeId);
+    const duration = resolveCliParameterValue('video', modelId, 'duration', target.value);
+    if (duration !== undefined) updateSettings(activeNative.nodeId, { duration });
+  }, true);
+
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') closePopover();
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -2469,7 +2777,13 @@
       submitGeneration(panel, submit);
     }
   }, true);
-  document.addEventListener('scroll', () => { closePopover(); renderAllNodes(); }, true);
+  document.addEventListener('scroll', event => {
+    const target = event.target instanceof Element ? event.target : null;
+    // Keep the model/parameter popover open while its own scrollable list moves.
+    // Canvas/page scrolling still closes anchored popovers as before.
+    if (!target?.closest('#xyq-pixverse-popover-root')) closePopover();
+    renderAllNodes();
+  }, true);
   window.addEventListener('resize', () => { closePopover(); queueScan(); renderAllNodes(); });
   // The canvas is a large React tree. The former document-wide child-list
   // observer also watched the controls injected by this script; each scan
@@ -2519,6 +2833,7 @@
     attributeFilter: ['class', 'aria-selected', 'data-xyq-selected-video-footer-panel', 'data-xyq-selected-image-footer-panel', 'data-node-id'],
     subtree: true,
   });
+  document.addEventListener('pointerdown', allowNodeTitleSelection, true);
   document.addEventListener('pointerup', refreshAfterNodeSelection, true);
   document.addEventListener('click', refreshAfterNodeSelection, true);
   document.addEventListener('click', openPromptFromNodeTitle, true);

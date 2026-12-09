@@ -49,7 +49,21 @@ function hideSaveNotice(){try{var d=document.getElementById("xyq-save-notice");i
 var BLOB_BY_MEDIA={},MEDIA_BY_BLOB={};
 /* Electron 本地引用：拖拽进来的文件记原路径、不复制。MEDIA_INDEX 里带 filePath 的条目就是路径引用，
    播放地址是主进程本地服务的 /__local-media__/<mediaId>，由主进程按登记的映射提供原文件。 */
-var XYQ_DROPPED_FILES=new WeakSet();window.__xyqDroppedFiles=XYQ_DROPPED_FILES;window.addEventListener("drop",function(e){try{var fs=e.dataTransfer&&e.dataTransfer.files;if(fs)for(var i=0;i<fs.length;i++)if(fs[i])XYQ_DROPPED_FILES.add(fs[i]);}catch(_e){}},true);
+var XYQ_DROPPED_FILES=new WeakSet(),XYQ_DROPPED_PATHS=new WeakMap(),XYQ_DROPPED_BY_KEY=new Map(),XYQ_DROPPED_BY_PATH=new Map();
+var XYQ_UPLOAD_SIGN_REQUEST_COUNT=0;
+function xyqUploadDiag(stage,fields){try{if(!window.electronAPI||!window.electronAPI.diagnosticsEnabled)return;console.log("[XYQ_UPLOAD_DIAG]"+JSON.stringify(Object.assign({stage:stage},fields||{})));}catch(_e){}}
+// The canvas SDK may wrap a dropped File and normalize its MIME type or
+// lastModified value. Match the short-lived drop queue by name + size, then
+// prefer the original object, exact metadata, or compatible MIME types.
+function xyqDropKey(file){return[file&&file.name||"",file&&file.size||0].join("\x1f");}
+function xyqDropNativePath(file){try{return(file&&file.path)||(window.electronAPI&&window.electronAPI.getPathForFile?window.electronAPI.getPathForFile(file):"")||"";}catch(_e){return"";}}
+window.__xyqHasNativeFilePath=function(file){return!!xyqDropNativePath(file);};
+function xyqDropQueue(file,path){var key=xyqDropKey(file),entry={file:file,path:path,expires:Date.now()+120000},queue=XYQ_DROPPED_BY_KEY.get(key)||[];queue.push(entry);XYQ_DROPPED_BY_KEY.set(key,queue);XYQ_DROPPED_BY_PATH.set(path,entry);}
+window.__xyqDroppedFiles=XYQ_DROPPED_FILES;
+window.__xyqIsDroppedFile=function(file){return!!file&&typeof file==="object"&&XYQ_DROPPED_FILES.has(file);};
+window.__xyqDroppedFilePath=function(file){return XYQ_DROPPED_PATHS.get(file)||xyqDropNativePath(file)||"";};
+window.addEventListener("drop",function(e){try{var transfer=e.dataTransfer,files=transfer&&transfer.files?Array.from(transfer.files):[];if(!files.length&&transfer&&transfer.items)for(var i=0;i<transfer.items.length;i++){var item=transfer.items[i];if(item&&item.kind==="file"){var dropped=item.getAsFile();if(dropped)files.push(dropped);}}var queuedPathCount=0;for(var j=0;j<files.length;j++){var file=files[j];if(!file)continue;XYQ_DROPPED_FILES.add(file);var path=xyqDropNativePath(file);if(path){XYQ_DROPPED_PATHS.set(file,path);xyqDropQueue(file,path);queuedPathCount++;}}xyqUploadDiag("drop",{fileCount:files.length,queuedPathCount:queuedPathCount});}catch(_e){xyqUploadDiag("drop-error",{error:true});}},true);
+window.addEventListener("change",function(e){var target=e.target;if(target&&target.tagName==="INPUT"&&String(target.type).toLowerCase()==="file"){var queuedKeyCount=XYQ_DROPPED_BY_KEY.size,queuedPathCount=XYQ_DROPPED_BY_PATH.size;XYQ_DROPPED_BY_KEY.clear();XYQ_DROPPED_BY_PATH.clear();xyqUploadDiag("picker-change",{clearedKeyCount:queuedKeyCount,clearedPathCount:queuedPathCount});}},true);
 var _xyqServerPort=0;
 function xyqServerPort(){if(_xyqServerPort)return Promise.resolve(_xyqServerPort);try{if(window.electronAPI&&window.electronAPI.serverPort)return window.electronAPI.serverPort().then(function(p){_xyqServerPort=p||0;return _xyqServerPort;}).catch(function(){return 0;});}catch(e){}return Promise.resolve(0);}
 function xyqLocalMediaUrl(mediaId){return _xyqServerPort?("http://127.0.0.1:"+_xyqServerPort+"/__local-media__/"+mediaId):"";}
@@ -212,14 +226,37 @@ function storeUploadedBlob(blob,fname){
   });
 }
 function isUploadPath(p){return p==="/api/web/v1/common/upload_file"||p==="/api/biz/v1/editor/upload_file";}
+// uploadOnce may receive a wrapped File instead of the original drop object.
+// Match the queued local path by file metadata, while keeping the candidate
+// available for each SDK wrapper. File-picker changes clear the queue above.
+window.__xyqIsDroppedFile=function(file){
+  if(!file||typeof file!=="object")return false;
+  if(XYQ_DROPPED_FILES.has(file))return true;
+  var nativePath=xyqDropNativePath(file),key=xyqDropKey(file),queue=XYQ_DROPPED_BY_KEY.get(key)||[],now=Date.now();
+  queue=queue.filter(function(item){return item.expires>now;});
+  var pathCandidate=nativePath&&XYQ_DROPPED_BY_PATH.get(nativePath),candidate=pathCandidate&&pathCandidate.expires>now?pathCandidate:null;
+  if(!candidate)candidate=queue.find(function(item){return item.file===file;});
+  if(!candidate)candidate=queue.find(function(item){return item.file&&item.file.lastModified===file.lastModified&&item.file.type===file.type;});
+  if(!candidate)candidate=queue.find(function(item){return item.file&&(!item.file.type||!file.type||item.file.type===file.type);});
+  if(!queue.length)XYQ_DROPPED_BY_KEY.delete(key);else XYQ_DROPPED_BY_KEY.set(key,queue);
+  if(!candidate&&!queue.length)return false;
+  if(!candidate&&queue.length===1)candidate=queue[0];
+  XYQ_DROPPED_FILES.add(file);XYQ_DROPPED_PATHS.set(file,candidate.path);
+  return true;
+};
+window.__xyqDroppedFilePath=function(file){
+  if(!window.__xyqIsDroppedFile(file))return"";
+  return XYQ_DROPPED_PATHS.get(file)||xyqDropNativePath(file)||"";
+};
 function handleUpload(fd){
   var file=null,fname="";
   try{file=fd.get("file")||fd.get("image")||fd.get("media");if(file){fname=file.name||fd.get("file_name")||"";}}catch(e){}
   if(!file||typeof file!=="object"||typeof file.size!=="number")return Promise.resolve(ok({}));
   // 仅拖拽进来的文件走真实路径引用；文件选择器上传继续使用 IndexedDB mock。
-  if(window.__xyqDroppedFiles&&window.__xyqDroppedFiles.has(file)&&window.electronAPI&&window.electronAPI.registerMedia){
-    var localPath="";try{localPath=file.path||window.electronAPI.getPathForFile(file)||"";}catch(_e){}
-    if(localPath)return storePathReference(file,localPath,fname);
+  if(window.__xyqIsDroppedFile&&window.__xyqIsDroppedFile(file)&&window.electronAPI){
+    var localPath="";try{localPath=(window.__xyqDroppedFilePath&&window.__xyqDroppedFilePath(file))||file.path||window.electronAPI.getPathForFile(file)||"";}catch(_e){}
+    if(localPath&&window.electronAPI.registerMedia)return storePathReference(file,localPath,fname);
+    return Promise.resolve({ret:"1",errmsg:"无法读取拖拽文件的本地路径，未执行上传",message:"local path unavailable",code:1,status_code:1,data:{}});
   }
   return storeUploadedBlob(file,fname);
 }
@@ -245,9 +282,9 @@ function storePathReference(file,filePath,fname){
   });
 }
 window.__xyqLocalUpload=function(file){
-  if(!file||!window.__xyqDroppedFiles||!window.__xyqDroppedFiles.has(file))return Promise.reject(new Error("仅支持拖拽文件的本地路径登记"));
+  if(!file||!window.__xyqIsDroppedFile||!window.__xyqIsDroppedFile(file))return Promise.reject(new Error("仅支持拖拽文件的本地路径登记"));
   var fname=file.name||"本地文件",api=window.electronAPI,localPath="";
-  try{localPath=file.path||(api&&api.getPathForFile?api.getPathForFile(file):"")||"";}catch(_e){}
+  try{localPath=(window.__xyqDroppedFilePath&&window.__xyqDroppedFilePath(file))||file.path||(api&&api.getPathForFile?api.getPathForFile(file):"")||"";}catch(_e){}
   if(!api||!api.registerMedia||!localPath)return Promise.reject(new Error("无法读取拖拽文件的本地路径，未执行云端上传"));
   return storePathReference(file,localPath,fname).then(function(r){
     if(!r||r.ret!=="0"||!r.data)throw new Error(r&&r.errmsg||"本地引用登记失败");
@@ -307,7 +344,7 @@ function handle(path,method,bodyStr){
     return{message:"success",data:{}};
   }
   switch(path){
-    case "/api/biz/v1/common/get_upload_sign":return{ret:"1",errmsg:"本地版不走云端上传：拖拽文件应走路径登记",message:"local only",code:1,status_code:1,data:{}};
+    case "/api/biz/v1/common/get_upload_sign":XYQ_UPLOAD_SIGN_REQUEST_COUNT++;xyqUploadDiag("get-upload-sign",{requestCount:XYQ_UPLOAD_SIGN_REQUEST_COUNT});return{ret:"1",errmsg:"本地版不走云端上传：拖拽文件应走路径登记",message:"local only",code:1,status_code:1,data:{}};
     case "/api/biz/v1/asset/create_v2":return serveLocalAssetCreate(body);
     case "/api/biz/v1/asset/query":{
       return serveQuery((body&&body.pippit_asset_ids)||[]);

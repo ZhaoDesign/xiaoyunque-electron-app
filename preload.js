@@ -30,6 +30,7 @@ try {
 
 contextBridge.exposeInMainWorld("electronAPI", Object.freeze({
   isElectron: true,
+  diagnosticsEnabled: process.env.XYQ_DIAG === "1",
   serverPort: () => ipcRenderer.invoke("xyq:server-port"),
   getPathForFile: file => webUtils.getPathForFile(file),
   registerMedia: (mediaId, filePath, name) => ipcRenderer.invoke("xyq:register-media", mediaId, filePath, name),
@@ -38,33 +39,10 @@ contextBridge.exposeInMainWorld("electronAPI", Object.freeze({
   resolveMediaPath: mediaId => ipcRenderer.invoke("xyq:resolve-media-path", mediaId),
   renameFile: (mediaId, newName) => ipcRenderer.invoke("xyq:rename-file", mediaId, newName),
   pixverseCapabilities: mode => ipcRenderer.invoke("xyq:pixverse-capabilities", mode),
-  pixverseUiSettings: () => ipcRenderer.invoke("xyq:pixverse-ui-settings"),
-  setPixverseHiddenModels: ids => ipcRenderer.invoke("xyq:pixverse-ui-settings-set-hidden", ids),
   pixverseAccountInfo: () => ipcRenderer.invoke("xyq:pixverse-account-info"),
   pixverseAccountUsage: assetId => ipcRenderer.invoke("xyq:pixverse-account-usage", assetId),
-  pixverseAuthStart: () => ipcRenderer.invoke("xyq:pixverse-auth-start"),
-  pixverseAuthCancel: () => ipcRenderer.invoke("xyq:pixverse-auth-cancel"),
-  pixverseAuthLogout: () => ipcRenderer.invoke("xyq:pixverse-auth-logout"),
   pixverseGenerate: payload => ipcRenderer.invoke("xyq:pixverse-generate", payload),
   pixversePin: (assetId, hintName) => ipcRenderer.invoke("xyq:pixverse-pin", assetId, hintName),
-  setChatgptPanel: state => ipcRenderer.send("xyq:chatgpt-panel-bounds", state),
-  openChatgptInBrowser: () => ipcRenderer.invoke("xyq:chatgpt-open-external"),
-  openPixverseAuthUrl: url => ipcRenderer.invoke("xyq:open-auth-url", url),
-  onPixverseAuthOutput: callback => {
-    const listener = (_event, data) => callback(data);
-    ipcRenderer.on("xyq:pixverse-auth-output", listener);
-    return () => ipcRenderer.removeListener("xyq:pixverse-auth-output", listener);
-  },
-  onPixverseAuthFinished: callback => {
-    const listener = (_event, data) => callback(data);
-    ipcRenderer.on("xyq:pixverse-auth-finished", listener);
-    return () => ipcRenderer.removeListener("xyq:pixverse-auth-finished", listener);
-  },
-  onChatgptLoadError: callback => {
-    const listener = (_event, data) => callback(data);
-    ipcRenderer.on("xyq:chatgpt-load-error", listener);
-    return () => ipcRenderer.removeListener("xyq:chatgpt-load-error", listener);
-  },
   onMediaRenamed: callback => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on("xyq:media-renamed", listener);
